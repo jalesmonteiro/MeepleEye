@@ -1,0 +1,26 @@
+{
+  "nomeJogo": "Kingdomino",
+  "versaoModelo": "1.0.0-fp16",
+  "dimensaoDetector": 648,
+  "dimensaoClassificador": 160,
+  "mediasRgb": [0.485, 0.456, 0.406],
+  "desviosRgb": [0.229, 0.224, 0.225],
+  "nomeTensorEntradaDetector": "input",
+  "nomeTensorEntradaClassificador": "input",
+  "tensoresSaidaDetector": ["dets", "labels", "masks"],
+  "tensoresSaidaClassificador": ["logits_terreno", "logits_coroas"],
+  "limiarConfiancaDetector": 0.5,
+  "classesTerreno": [
+    "campo",
+    "floresta",
+    "lago",
+    "pântano",
+    "pasto",
+    "mina",
+    "castelo",
+    "vazio"
+  ],
+  "classesCoroas": [0, 1, 2, 3],
+  "arquivoDetector": "assets/modelos/detector_tabuleiro_rfdetr_fp16.onnx",
+  "arquivoClassificador": "assets/modelos/classificador_celulas_fp16.onnx"
+}
