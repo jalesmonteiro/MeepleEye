@@ -52,6 +52,7 @@ class ServicoOnnx {
   OrtSession? _sessaoDetector;
   OrtSession? _sessaoClassificador;
   MetadadosModelos? _metadados;
+  String? _caminhoDetector;
   bool _inicializado = false;
   String _mensagemStatusSessao = '';
 
@@ -67,12 +68,14 @@ class ServicoOnnx {
     required MetadadosModelos metadados,
   }) async {
     _metadados = metadados;
+    _caminhoDetector = caminhoDetector;
     try {
       OrtEnv.instance.init();
 
       final sessaoOpcoes = OrtSessionOptions()
         ..setInterOpNumThreads(1)
-        ..setIntraOpNumThreads(2);
+        ..setIntraOpNumThreads(2)
+        ..setSessionGraphOptimizationLevel(GraphOptimizationLevel.ortEnableBasic);
 
       final fileDet = File(caminhoDetector);
       if (await fileDet.exists()) {
@@ -108,31 +111,61 @@ class ServicoOnnx {
     }
   }
 
+  /// Recria uma nova sessão limpa para o detector RF-DETR evitando degradação de arena de memória.
+  void _recriarSessaoDetector() {
+    if (_caminhoDetector == null) return;
+    try {
+      _sessaoDetector?.release();
+    } catch (_) {}
+    _sessaoDetector = null;
+
+    final sessaoOpcoes = OrtSessionOptions()
+      ..setInterOpNumThreads(1)
+      ..setIntraOpNumThreads(2);
+
+    try {
+      final fileDet = File(_caminhoDetector!);
+      if (fileDet.existsSync()) {
+        _sessaoDetector = OrtSession.fromFile(fileDet, sessaoOpcoes);
+      }
+    } finally {
+      sessaoOpcoes.release();
+    }
+  }
+
   /// Executa a inferência real no detector de tabuleiro RF-DETR [1, 3, 648, 648].
   Future<ResultadoDetector> executarDetector(Float32List tensorEntrada) async {
+    if (_caminhoDetector != null) {
+      _recriarSessaoDetector();
+    }
+
     if (_sessaoDetector == null) {
       throw Exception('Sessão ONNX do detector de tabuleiro não foi inicializada.');
     }
 
+    final copiaBuffer = Float32List.fromList(tensorEntrada);
+    final dim = _metadados?.dimensaoDetector ?? 648;
+    final OrtValue tensorInput = OrtValueTensor.createTensorWithDataList(
+      copiaBuffer,
+      [1, 3, dim, dim],
+    );
+
+    final OrtRunOptions runOptions = OrtRunOptions();
+    final String nomeEntrada = _metadados?.nomeTensorEntradaDetector ?? 'input';
+
+    List<OrtValue?>? outputs;
     try {
-      final dim = _metadados?.dimensaoDetector ?? 648;
-      final OrtValue tensorInput = OrtValueTensor.createTensorWithDataList(
-        tensorEntrada,
-        [1, 3, dim, dim],
-      );
-
-      final OrtRunOptions runOptions = OrtRunOptions();
-      final String nomeEntrada = _metadados?.nomeTensorEntradaDetector ?? 'input';
-
-      final List<OrtValue?>? outputs = await _sessaoDetector!.runAsync(
+      outputs = _sessaoDetector!.run(
         runOptions,
         {nomeEntrada: tensorInput},
       );
-
+    } finally {
       runOptions.release();
       tensorInput.release();
+    }
 
-      if (outputs == null || outputs.isEmpty) {
+    try {
+      if (outputs.isEmpty) {
         throw Exception('Detector ONNX retornou lista nula ou vazia de tensores de saída.');
       }
 
@@ -166,10 +199,6 @@ class ServicoOnnx {
       valLabels ??= outputs.length > 1 ? outputs[1]?.value : null;
       valMasks ??= outputs.length > 2 ? outputs[2]?.value : null;
 
-      for (final out in outputs) {
-        out?.release();
-      }
-
       if (valDets == null || valLabels == null) {
         throw Exception('Não foi possível extrair os tensores dets e labels do detector.');
       }
@@ -187,56 +216,70 @@ class ServicoOnnx {
       // Primeiro passe: Encontrar a maior área bruta para normalizar o cálculo de ranking
       double maiorAreaCandidatos = 0.0;
       final List<Map<String, dynamic>> candidatos = [];
+      
+      double maiorConfiancaEncontrada = -1.0;
+      double maiorAreaEncontrada = -1.0;
+      final List<Map<String, dynamic>> topDeteccoesBrutas = [];
 
       for (int i = 0; i < batchLabels.length; i++) {
         final row = batchLabels[i] as List<dynamic>;
         final double logitAlvo = (row[idxClasseAlvo] as num).toDouble();
         final double score = 1.0 / (1.0 + math.exp(-logitAlvo)); // Sigmoid
 
-        if (score >= limiar) {
-          int pixelsValidos = 0;
-          List<double> mascaraFlatten = [];
+        int pixelsValidos = 0;
+        List<double> mascaraFlatten = [];
 
-          if (batchMasks != null && i < batchMasks.length) {
-            final List<dynamic> mask162x162 = batchMasks[i] as List<dynamic>;
-            for (final rowMask in mask162x162) {
-              if (rowMask is List<dynamic>) {
-                for (final val in rowMask) {
-                  final double logitMascara = (val as num).toDouble();
-                  mascaraFlatten.add(logitMascara);
-                  if (logitMascara > 0.0) {
-                    pixelsValidos++;
-                  }
-                }
-              } else if (rowMask is num) {
-                final double logitMascara = rowMask.toDouble();
+        if (batchMasks != null && i < batchMasks.length) {
+          final List<dynamic> mask162x162 = batchMasks[i] as List<dynamic>;
+          for (final rowMask in mask162x162) {
+            if (rowMask is List<dynamic>) {
+              for (final val in rowMask) {
+                final double logitMascara = (val as num).toDouble();
                 mascaraFlatten.add(logitMascara);
                 if (logitMascara > 0.0) {
                   pixelsValidos++;
                 }
               }
+            } else if (rowMask is num) {
+              final double logitMascara = rowMask.toDouble();
+              mascaraFlatten.add(logitMascara);
+              if (logitMascara > 0.0) {
+                pixelsValidos++;
+              }
             }
           }
+        }
 
-          final double areaRelativa = pixelsValidos / (162.0 * 162.0);
+        final double areaRelativa = pixelsValidos / (162.0 * 162.0);
+        
+        topDeteccoesBrutas.add({
+          'confianca': score,
+          'area': areaRelativa,
+        });
 
-          if (areaRelativa >= 0.02) {
-            candidatos.add({
-              'indice': i,
-              'confianca': score,
-              'area': areaRelativa,
-              'mascara': mascaraFlatten,
-            });
-            if (areaRelativa > maiorAreaCandidatos) {
-              maiorAreaCandidatos = areaRelativa;
-            }
+        if (score > maiorConfiancaEncontrada) maiorConfiancaEncontrada = score;
+        if (areaRelativa > maiorAreaEncontrada) maiorAreaEncontrada = areaRelativa;
+
+        if (score >= limiar && areaRelativa >= 0.02) {
+          candidatos.add({
+            'indice': i,
+            'confianca': score,
+            'area': areaRelativa,
+            'mascara': mascaraFlatten,
+          });
+          if (areaRelativa > maiorAreaCandidatos) {
+            maiorAreaCandidatos = areaRelativa;
           }
         }
       }
 
       if (candidatos.isEmpty) {
+        topDeteccoesBrutas.sort((a, b) => (b['confianca'] as double).compareTo(a['confianca'] as double));
+        final top3 = topDeteccoesBrutas.take(3).map((e) => 'Conf: ${(e['confianca'] * 100).toStringAsFixed(1)}%, Área: ${(e['area'] * 100).toStringAsFixed(1)}%').toList();
         throw Exception(
-          'Nenhum tabuleiro (${_metadados?.nomeClassePrincipal ?? "reino_principal"}) foi detectado com confiança >= $limiar e área de máscara >= 2%.',
+          'Nenhum tabuleiro (${_metadados?.nomeClassePrincipal ?? "reino_principal"}) foi detectado com confiança >= $limiar e área de máscara >= 2%.\n'
+          'Máximos encontrados: Confiança ${(maiorConfiancaEncontrada * 100).toStringAsFixed(1)}%, Área ${(maiorAreaEncontrada * 100).toStringAsFixed(1)}%.\n'
+          'Top 3 brutas: $top3'
         );
       }
 
@@ -332,12 +375,14 @@ class ServicoOnnx {
         top5Deteccoes: top5Deteccoes,
         deteccaoEscolhida: deteccaoEscolhidaMap,
       );
-    } catch (e) {
-      rethrow;
+    } finally {
+      for (final out in outputs) {
+        out?.release();
+      }
     }
   }
 
-  /// Executa a inferência real no classificador de células num lote único [lote, 3, 160, 160].
+  /// Executa a inferência real no classificador de células célula por célula (síncrono para liberar RAM).
   Future<ResultadoClassificadorLote> executarClassificadorLote(
     Float32List tensorEntradaLote,
     int tamanhoLote,
@@ -348,6 +393,7 @@ class ServicoOnnx {
 
     try {
       final dim = _metadados?.dimensaoClassificador ?? 160;
+      final int tamanhoCelulaFloats = 3 * dim * dim;
 
       final List<List<double>> probTerrenos = [];
       final List<List<double>> probCoroas = [];
@@ -359,61 +405,76 @@ class ServicoOnnx {
 
       final String nomeEntrada = _metadados?.nomeTensorEntradaClassificador ?? 'imagem';
 
-      final OrtValue tensorInput = OrtValueTensor.createTensorWithDataList(
-        tensorEntradaLote,
-        [tamanhoLote, 3, dim, dim],
-      );
+      for (int i = 0; i < tamanhoLote; i++) {
+        final int startOffset = i * tamanhoCelulaFloats;
+        final int endOffset = startOffset + tamanhoCelulaFloats;
+        
+        // Isola o sub-buffer para não ser corrompido ou referenciado incorretamente no ponteiro nativo
+        final List<double> subList = tensorEntradaLote.sublist(startOffset, endOffset);
+        final Float32List tensorSingleCell = Float32List.fromList(subList);
 
-      final OrtRunOptions runOptions = OrtRunOptions();
+        final OrtValue tensorInput = OrtValueTensor.createTensorWithDataList(
+          tensorSingleCell,
+          [1, 3, dim, dim],
+        );
 
-      final List<OrtValue?>? outputs = await _sessaoClassificador!.runAsync(
-        runOptions,
-        {nomeEntrada: tensorInput},
-      );
+        final OrtRunOptions runOptions = OrtRunOptions();
+        List<OrtValue?>? outputs;
 
-      runOptions.release();
-      tensorInput.release();
+        try {
+          outputs = _sessaoClassificador!.run(
+            runOptions,
+            {nomeEntrada: tensorInput},
+          );
+        } finally {
+          runOptions.release();
+          tensorInput.release();
+        }
 
-      if (outputs == null || outputs.isEmpty) {
-        throw Exception('Classificador ONNX retornou saídas nulas para o lote.');
-      }
+        if (outputs.isEmpty) {
+          for (final out in outputs) {
+            out?.release();
+          }
+          throw Exception('Classificador ONNX retornou saídas nulas na célula $i.');
+        }
 
-      dynamic valTerreno;
-      dynamic valCoroas;
+        dynamic valTerreno;
+        dynamic valCoroas;
 
-      for (int k = 0; k < outputs.length; k++) {
-        final outVal = outputs[k];
-        if (outVal == null) continue;
-        final val = outVal.value;
-        if (val is List<dynamic> && val.isNotEmpty) {
-          final firstRow = val[0];
-          if (firstRow is List<dynamic>) {
-            if (firstRow.length == 8) {
-              valTerreno = val; // [lote, 8]
-            } else if (firstRow.length == 4) {
-              valCoroas = val; // [lote, 4]
+        try {
+          for (int k = 0; k < outputs.length; k++) {
+            final outVal = outputs[k];
+            if (outVal == null) continue;
+            final val = outVal.value;
+            if (val is List<dynamic> && val.isNotEmpty) {
+              final firstRow = val[0];
+              if (firstRow is List<dynamic>) {
+                if (firstRow.length == 8) {
+                  valTerreno = val; // [1, 8]
+                } else if (firstRow.length == 4) {
+                  valCoroas = val; // [1, 4]
+                }
+              }
             }
           }
+
+          valTerreno ??= outputs.isNotEmpty ? outputs[0]?.value : null;
+          valCoroas ??= outputs.length > 1 ? outputs[1]?.value : null;
+        } finally {
+          for (final out in outputs) {
+            out?.release();
+          }
         }
-      }
 
-      valTerreno ??= outputs.isNotEmpty ? outputs[0]?.value : null;
-      valCoroas ??= outputs.length > 1 ? outputs[1]?.value : null;
+        if (valTerreno == null || valCoroas == null) {
+          throw Exception('Não foi possível extrair logits_terreno ou logits_coroas na célula $i.');
+        }
 
-      for (final out in outputs) {
-        out?.release();
-      }
+        final List<dynamic> batchTerreno = valTerreno as List<dynamic>;
+        final List<dynamic> batchCoroas = valCoroas as List<dynamic>;
 
-      if (valTerreno == null || valCoroas == null) {
-        throw Exception('Não foi possível extrair logits_terreno ou logits_coroas para o lote.');
-      }
-
-      final List<dynamic> batchTerreno = valTerreno as List<dynamic>;
-      final List<dynamic> batchCoroas = valCoroas as List<dynamic>;
-
-      for (int i = 0; i < tamanhoLote; i++) {
-        final List<dynamic> rowTerreno = i < batchTerreno.length ? (batchTerreno[i] as List<dynamic>) : List.filled(8, 0.0);
-        final List<dynamic> rowCoroas = i < batchCoroas.length ? (batchCoroas[i] as List<dynamic>) : List.filled(4, 0.0);
+        final List<dynamic> rowTerreno = batchTerreno.isNotEmpty ? (batchTerreno[0] as List<dynamic>) : List.filled(8, 0.0);
+        final List<dynamic> rowCoroas = batchCoroas.isNotEmpty ? (batchCoroas[0] as List<dynamic>) : List.filled(4, 0.0);
 
         final List<double> logitsT = rowTerreno.map((e) => (e as num).toDouble()).toList();
         final List<double> logitsC = rowCoroas.map((e) => (e as num).toDouble()).toList();

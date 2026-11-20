@@ -76,6 +76,7 @@ class NotificadorPartida extends StateNotifier<EstadoPartida> {
     state = state.copiarCom(
       processando: true,
       statusProcessamento: 'Analisando seu reino...',
+      ultimoResultado: null,
       erro: null,
     );
 
@@ -127,6 +128,7 @@ class NotificadorPartida extends StateNotifier<EstadoPartida> {
     state = state.copiarCom(
       processando: true,
       statusProcessamento: 'Gerando artefatos de depuração...',
+      ultimoResultado: null,
       erro: null,
     );
 

@@ -232,6 +232,8 @@ class GerenciadorIsolateIa {
         final Stopwatch cronometroTotal = Stopwatch()..start();
         final Stopwatch cronometroEtapa = Stopwatch();
         int etapaAtual = 1;
+        cv.Mat? matOriginal;
+        cv.Mat? imagemRetificadaMat;
         try {
           final metadados = metadadosAtual ?? const MetadadosModelos(
             nomeJogo: 'Kingdomino',
@@ -270,7 +272,7 @@ class GerenciadorIsolateIa {
             );
           }
 
-          final matOriginal = cv.imread(mensagem.caminhoImagem);
+          matOriginal = cv.imread(mensagem.caminhoImagem);
           if (matOriginal.isEmpty) {
             throw Exception('Não foi possível ler o arquivo de imagem: ${mensagem.caminhoImagem}');
           }
@@ -407,6 +409,7 @@ Detecção Escolhida:
             diretorioTemporario: diretorioTempIsolate ?? '',
             modoDepuracao: mensagem.modoDepuracao,
           );
+          imagemRetificadaMat = resHomografia.imagemRetificadaMat;
           cronometroEtapa.stop();
           final int tempoHomografiaMs = cronometroEtapa.elapsedMilliseconds;
 
@@ -742,6 +745,13 @@ Transformação Perspectiva (getPerspectiveTransform + warpPerspective):
           mensagem.portaResposta.send(
             RespostaErro(mensagemErro: 'Erro na etapa $etapaAtual: $e'),
           );
+        } finally {
+          try {
+            matOriginal?.dispose();
+          } catch (_) {}
+          try {
+            imagemRetificadaMat?.dispose();
+          } catch (_) {}
         }
       } else if (mensagem is ComandoExecutarDiagnostico) {
         final Stopwatch stopwatch = Stopwatch()..start();

@@ -98,6 +98,9 @@ class ServicoGeometria {
       tensor[indexB++] = (b - meanB) / stdB;
     }
 
+    matRgb.dispose();
+    matRedimensionada.dispose();
+
     return tensor;
   }
 
