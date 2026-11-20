@@ -13,21 +13,20 @@ class RepositorioModelos {
     final File arquivoDestino = File('${appDir.path}/$nomeArquivo');
 
     if (await arquivoDestino.exists()) {
-      return arquivoDestino.path;
+      final int tamanho = await arquivoDestino.length();
+      if (tamanho > 10000) {
+        return arquivoDestino.path;
+      }
+      // Se for um arquivo menor que 10KB (placeholder antigo), apaga antes de copiar o real
+      await arquivoDestino.delete();
     }
 
-    try {
-      final ByteData dadosData = await rootBundle.load(caminhoAsset);
-      final List<int> bytes = dadosData.buffer.asUint8List(
-        dadosData.offsetInBytes,
-        dadosData.lengthInBytes,
-      );
-      await arquivoDestino.writeAsBytes(bytes, flush: true);
-      return arquivoDestino.path;
-    } catch (e) {
-      // Caso ocorra falha no carregamento direto, cria arquivo placeholder no disco
-      await arquivoDestino.writeAsString('DUMMY_MODEL_CONTENT', flush: true);
-      return arquivoDestino.path;
-    }
+    final ByteData dadosData = await rootBundle.load(caminhoAsset);
+    final List<int> bytes = dadosData.buffer.asUint8List(
+      dadosData.offsetInBytes,
+      dadosData.lengthInBytes,
+    );
+    await arquivoDestino.writeAsBytes(bytes, flush: true);
+    return arquivoDestino.path;
   }
 }

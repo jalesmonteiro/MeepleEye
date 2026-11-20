@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../widgets/card_jogo.dart';
-import 'tela_captura_tabuleiro.dart';
+import 'tela_bancada_depuracao.dart';
 import 'tela_configuracoes.dart';
 
 /// Tela inicial do aplicativo onde o jogador escolhe o jogo a ser pontuado.
@@ -105,12 +105,12 @@ class TelaEscolhaJogo extends ConsumerWidget {
               ),
               const SizedBox(height: 14),
 
-              // Card Principal Ativo: Reinos de Dominó (Kingdomino)
+              // Card Principal Ativo: Reinos de Dominó (Kingdomino) -> Navega para a Bancada de Depuração
               CardJogo(
                 titulo: 'Reinos de Dominó',
                 subtitulo: 'Compatível com Kingdomino',
                 descricao:
-                    'Pontuação instantânea de reinos 5x5 através de inteligência artificial local.',
+                    'Pontuação instantânea de reinos 5x5 através de inteligência artificial local com bancada de auditoria.',
                 icone: Icons.castle_rounded,
                 disponivel: true,
                 tagDisponibilidade: 'Ativo',
@@ -118,7 +118,7 @@ class TelaEscolhaJogo extends ConsumerWidget {
                 aoPressionarIniciar: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (context) => const TelaCapturaTabuleiro(),
+                      builder: (context) => const TelaBancadaDepuracao(),
                     ),
                   );
                 },

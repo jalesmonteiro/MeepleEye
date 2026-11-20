@@ -1,9 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../nucleo/provedores/provedor_configuracoes.dart';
 import '../../nucleo/provedores/provedor_motor_ia.dart';
+import '../../nucleo/provedores/provedor_partida.dart';
+import '../widgets/modal_processamento.dart';
+import 'tela_depuracao_pipeline.dart';
 
-/// Tela 4 — Configurações do Usuário e Diagnóstico Técnico Oculto.
+/// Tela 4 — Configurações do Usuário e Diagnóstico Técnico Oculto com Depuração Passo a Passo.
 class TelaConfiguracoes extends ConsumerWidget {
   const TelaConfiguracoes({super.key});
 
@@ -55,7 +59,7 @@ class TelaConfiguracoes extends ConsumerWidget {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Status'),
-                subtitle: Text(diag['resumoStatus'] as String? ?? ''),
+                subtitle: Text(diag['resumoStatus'] as String? ?? 'Sucesso'),
                 trailing: Icon(
                   diag['sucesso'] == true
                       ? Icons.check_circle_rounded
@@ -88,6 +92,44 @@ class TelaConfiguracoes extends ConsumerWidget {
         );
       },
     );
+  }
+
+  Future<void> _iniciarDepuracaoPassoAPasso(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final ImagePicker picker = ImagePicker();
+    final XFile? foto = await picker.pickImage(source: ImageSource.gallery);
+    if (foto == null) return;
+
+    if (context.mounted) {
+      ModalProcessamento.exibir(context, mensagem: 'Gerando artefatos de depuração...');
+    }
+
+    final notificadorPartida = ref.read(provedorPartida.notifier);
+    final auditoria = await notificadorPartida.processarFotoTabuleiroParaDepuracao(foto.path);
+
+    if (context.mounted) {
+      ModalProcessamento.fechar(context);
+
+      if (auditoria != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (context) => TelaDepuracaoPipeline(auditoria: auditoria),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Falha ao gerar auditoria técnica do pipeline.'),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -158,12 +200,13 @@ class TelaConfiguracoes extends ConsumerWidget {
                     color: esquemaCores.onSurface,
                   ),
                 ),
-                subtitle: const Text('Status do motor ONNX e inferência'),
+                subtitle: const Text('Status do motor ONNX e auditoria passo a passo'),
                 childrenPadding: const EdgeInsets.all(16),
                 expandedCrossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   estadoIaAsync.when(
                     data: (estadoIa) {
+                      final diag = estadoIa.ultimoDiagnostico;
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -214,6 +257,57 @@ class TelaConfiguracoes extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(height: 16),
+
+                          // Botão de Ação: Depurar Foto Passo a Passo
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              onPressed: () => _iniciarDepuracaoPassoAPasso(context, ref),
+                              icon: const Icon(Icons.bug_report_rounded),
+                              label: const Text('Depurar Foto Passo a Passo'),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                backgroundColor: esquemaCores.tertiary,
+                                foregroundColor: esquemaCores.onTertiary,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+
+                          if (diag != null && diag.containsKey('confiancaDetector')) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: esquemaCores.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Métricas da Última Execução Real:',
+                                    style: tema.textTheme.labelLarge?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      color: esquemaCores.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text('• Confiança RF-DETR: ${diag['confiancaDetector']}%'),
+                                  Text('• Métodos Cantos: ${diag['metodoHomografia']} (${diag['pontosContorno']} pts contorno)'),
+                                  Text('• Grade Estimada: ${diag['gradeDetectada']}'),
+                                  Text('• Tempo Detector: ${diag['tempoDetectorMs']} ms'),
+                                  Text('• Tempo Homografia/Geometria: ${diag['tempoGeometriaMs']} ms'),
+                                  Text('• Tempo Classificador Lote: ${diag['tempoClassificadorMs']} ms'),
+                                  Text('• Tempo Pipeline Total: ${diag['tempoTotalMs']} ms'),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                          ],
                           if (estadoIa.metadados != null) ...[
                             Text(
                               'Metadados Carregados:',

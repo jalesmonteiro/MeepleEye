@@ -14,6 +14,8 @@ class MetadadosModelos {
   final List<String> tensoresSaidaDetector;
   final List<String> tensoresSaidaClassificador;
   final double limiarConfiancaDetector;
+  final int indiceClasseTabuleiro;
+  final String nomeClassePrincipal;
   final List<String> classesTerreno;
   final List<int> classesCoroas;
   final String arquivoDetector;
@@ -31,6 +33,8 @@ class MetadadosModelos {
     required this.tensoresSaidaDetector,
     required this.tensoresSaidaClassificador,
     required this.limiarConfiancaDetector,
+    required this.indiceClasseTabuleiro,
+    required this.nomeClassePrincipal,
     required this.classesTerreno,
     required this.classesCoroas,
     required this.arquivoDetector,
@@ -38,55 +42,128 @@ class MetadadosModelos {
   });
 
   factory MetadadosModelos.doJson(Map<String, dynamic> json) {
+    final Map<String, dynamic>? detectorMap = json['detector'] as Map<String, dynamic>?;
+    final Map<String, dynamic>? classificadorMap = json['classificador'] as Map<String, dynamic>?;
+
+    final String versao = (json['versao_pipeline'] as String?) ??
+        (json['versaoModelo'] as String?) ??
+        '1.0.0';
+
+    // Detector
+    final int dimDet = (detectorMap?['tamanho_entrada'] as int?) ??
+        (json['dimensaoDetector'] as int?) ??
+        648;
+
+    final List<double> medias = (detectorMap?['media_normalizacao_rgb'] as List<dynamic>?)
+            ?.map((e) => (e as num).toDouble())
+            .toList() ??
+        (json['mediasRgb'] as List<dynamic>?)
+            ?.map((e) => (e as num).toDouble())
+            .toList() ??
+        const [0.485, 0.456, 0.406];
+
+    final List<double> desvios = (detectorMap?['desvio_normalizacao_rgb'] as List<dynamic>?)
+            ?.map((e) => (e as num).toDouble())
+            .toList() ??
+        (json['desviosRgb'] as List<dynamic>?)
+            ?.map((e) => (e as num).toDouble())
+            .toList() ??
+        const [0.229, 0.224, 0.225];
+
+    final double limiarConf = (detectorMap?['limiar_confianca'] as num?)?.toDouble() ??
+        (json['limiarConfiancaDetector'] as num?)?.toDouble() ??
+        0.5;
+
+    final Map<String, dynamic>? mapaClasses = detectorMap?['mapa_classes'] as Map<String, dynamic>?;
+    final String classePrincipal = (mapaClasses?['principal'] as String?) ?? 'reino_principal';
+
+    final int idxClasseTab = (detectorMap?['indice_classe_principal'] as int?) ??
+        (detectorMap?['indice_classe_tabuleiro'] as int?) ??
+        (json['indiceClasseTabuleiro'] as int?) ??
+        0;
+
+    final String arqDetNome = (detectorMap?['arquivo'] as String?) ??
+        (json['arquivoDetector'] as String?) ??
+        'detector_tabuleiro_rfdetr_fp16.onnx';
+    final String arqDet = arqDetNome.startsWith('assets/')
+        ? arqDetNome
+        : 'assets/modelos/$arqDetNome';
+
+    final String tensorInDet = (detectorMap?['tensores_entrada'] as List<dynamic>?)?.isNotEmpty == true
+        ? (detectorMap!['tensores_entrada'][0]['nome'] as String? ?? 'input')
+        : (json['nomeTensorEntradaDetector'] as String? ?? 'input');
+
+    final List<String> tensoresOutDet = (detectorMap?['tensores_saida'] as List<dynamic>?)
+            ?.map((e) => (e as Map<String, dynamic>)['nome'] as String? ?? '')
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const ['dets', 'labels', 'masks'];
+
+    // Classificador
+    final int dimClass = (classificadorMap?['tamanho_entrada'] as int?) ??
+        (json['dimensaoClassificador'] as int?) ??
+        160;
+
+    final List<String> terrenos = (classificadorMap?['classes_terreno'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        (json['classesTerreno'] as List<dynamic>?)
+            ?.map((e) => e.toString())
+            .toList() ??
+        const [
+          'castelo',
+          'deserto',
+          'floresta',
+          'mineracao',
+          'oceano',
+          'pantano',
+          'planicie',
+          'vazio'
+        ];
+
+    final List<int> coroas = (classificadorMap?['classes_coroas'] as List<dynamic>?)
+            ?.map((e) => (e as num).toInt())
+            .toList() ??
+        (json['classesCoroas'] as List<dynamic>?)
+            ?.map((e) => (e as num).toInt())
+            .toList() ??
+        const [0, 1, 2, 3];
+
+    final String arqClassNome = (classificadorMap?['arquivo'] as String?) ??
+        (json['arquivoClassificador'] as String?) ??
+        'classificador_celulas_fp16.onnx';
+    final String arqClass = arqClassNome.startsWith('assets/')
+        ? arqClassNome
+        : 'assets/modelos/$arqClassNome';
+
+    final String tensorInClass = (classificadorMap?['tensores_entrada'] as List<dynamic>?)?.isNotEmpty == true
+        ? (classificadorMap!['tensores_entrada'][0]['nome'] as String? ?? 'imagem')
+        : (json['nomeTensorEntradaClassificador'] as String? ?? 'imagem');
+
+    final List<String> tensoresOutClass = (classificadorMap?['tensores_saida'] as List<dynamic>?)
+            ?.map((e) => (e as Map<String, dynamic>)['nome'] as String? ?? '')
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const ['logits_terreno', 'logits_coroas'];
+
     return MetadadosModelos(
-      nomeJogo: json['nomeJogo'] as String? ?? 'Kingdomino',
-      versaoModelo: json['versaoModelo'] as String? ?? '1.0.0',
-      dimensaoDetector: json['dimensaoDetector'] as int? ?? 648,
-      dimensaoClassificador: json['dimensaoClassificador'] as int? ?? 160,
-      mediasRgb: (json['mediasRgb'] as List<dynamic>?)
-              ?.map((e) => (e as num).toDouble())
-              .toList() ??
-          const [0.485, 0.456, 0.406],
-      desviosRgb: (json['desviosRgb'] as List<dynamic>?)
-              ?.map((e) => (e as num).toDouble())
-              .toList() ??
-          const [0.229, 0.224, 0.225],
-      nomeTensorEntradaDetector:
-          json['nomeTensorEntradaDetector'] as String? ?? 'input',
-      nomeTensorEntradaClassificador:
-          json['nomeTensorEntradaClassificador'] as String? ?? 'input',
-      tensoresSaidaDetector: (json['tensoresSaidaDetector'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const ['dets', 'labels', 'masks'],
-      tensoresSaidaClassificador:
-          (json['tensoresSaidaClassificador'] as List<dynamic>?)
-                  ?.map((e) => e.toString())
-                  .toList() ??
-              const ['logits_terreno', 'logits_coroas'],
-      limiarConfiancaDetector:
-          (json['limiarConfiancaDetector'] as num?)?.toDouble() ?? 0.5,
-      classesTerreno: (json['classesTerreno'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const [
-            'campo',
-            'floresta',
-            'lago',
-            'pântano',
-            'pasto',
-            'mina',
-            'castelo',
-            'vazio'
-          ],
-      classesCoroas: (json['classesCoroas'] as List<dynamic>?)
-              ?.map((e) => (e as num).toInt())
-              .toList() ??
-          const [0, 1, 2, 3],
-      arquivoDetector: json['arquivoDetector'] as String? ??
-          'assets/modelos/detector_tabuleiro_rfdetr_fp16.onnx',
-      arquivoClassificador: json['arquivoClassificador'] as String? ??
-          'assets/modelos/classificador_celulas_fp16.onnx',
+      nomeJogo: (json['nomeJogo'] as String?) ?? 'Kingdomino',
+      versaoModelo: versao,
+      dimensaoDetector: dimDet,
+      dimensaoClassificador: dimClass,
+      mediasRgb: medias,
+      desviosRgb: desvios,
+      nomeTensorEntradaDetector: tensorInDet,
+      nomeTensorEntradaClassificador: tensorInClass,
+      tensoresSaidaDetector: tensoresOutDet,
+      tensoresSaidaClassificador: tensoresOutClass,
+      limiarConfiancaDetector: limiarConf,
+      indiceClasseTabuleiro: idxClasseTab,
+      nomeClassePrincipal: classePrincipal,
+      classesTerreno: terrenos,
+      classesCoroas: coroas,
+      arquivoDetector: arqDet,
+      arquivoClassificador: arqClass,
     );
   }
 
@@ -103,6 +180,8 @@ class MetadadosModelos {
       'tensoresSaidaDetector': tensoresSaidaDetector,
       'tensoresSaidaClassificador': tensoresSaidaClassificador,
       'limiarConfiancaDetector': limiarConfiancaDetector,
+      'indiceClasseTabuleiro': indiceClasseTabuleiro,
+      'nomeClassePrincipal': nomeClassePrincipal,
       'classesTerreno': classesTerreno,
       'classesCoroas': classesCoroas,
       'arquivoDetector': arquivoDetector,
@@ -116,7 +195,6 @@ class MetadadosModelos {
       final Map<String, dynamic> mapa = jsonDecode(conteudoJson) as Map<String, dynamic>;
       return MetadadosModelos.doJson(mapa);
     } catch (e) {
-      // Retorna metadados padrão caso ocorra algum imprevisto no carregamento do asset
       return const MetadadosModelos(
         nomeJogo: 'Kingdomino',
         versaoModelo: '1.0.0-fp16',
@@ -125,18 +203,20 @@ class MetadadosModelos {
         mediasRgb: [0.485, 0.456, 0.406],
         desviosRgb: [0.229, 0.224, 0.225],
         nomeTensorEntradaDetector: 'input',
-        nomeTensorEntradaClassificador: 'input',
+        nomeTensorEntradaClassificador: 'imagem',
         tensoresSaidaDetector: ['dets', 'labels', 'masks'],
         tensoresSaidaClassificador: ['logits_terreno', 'logits_coroas'],
         limiarConfiancaDetector: 0.5,
+        indiceClasseTabuleiro: 0,
+        nomeClassePrincipal: 'reino_principal',
         classesTerreno: [
-          'campo',
-          'floresta',
-          'lago',
-          'pântano',
-          'pasto',
-          'mina',
           'castelo',
+          'deserto',
+          'floresta',
+          'mineracao',
+          'oceano',
+          'pantano',
+          'planicie',
           'vazio'
         ],
         classesCoroas: [0, 1, 2, 3],

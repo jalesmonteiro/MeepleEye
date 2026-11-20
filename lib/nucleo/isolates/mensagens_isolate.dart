@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'package:flutter/services.dart';
 import '../../dados/modelos/metadados_modelos.dart';
 
 /// Classe base de mensagens enviadas para o Isolate de IA.
@@ -11,12 +12,16 @@ class ComandoInicializar extends ComandoIsolate {
   final MetadadosModelos metadados;
   final String caminhoDetectorDisco;
   final String caminhoClassificadorDisco;
+  final RootIsolateToken? rootIsolateToken;
+  final String diretorioTemporario;
 
   const ComandoInicializar({
     required this.portaResposta,
     required this.metadados,
     required this.caminhoDetectorDisco,
     required this.caminhoClassificadorDisco,
+    this.rootIsolateToken,
+    required this.diretorioTemporario,
   });
 }
 
@@ -25,12 +30,14 @@ class ComandoProcessarImagem extends ComandoIsolate {
   final String caminhoImagem;
   final bool usaHarmonia;
   final bool usaReinoDoMeio;
+  final bool modoDepuracao;
 
   const ComandoProcessarImagem({
     required this.portaResposta,
     required this.caminhoImagem,
     required this.usaHarmonia,
     required this.usaReinoDoMeio,
+    this.modoDepuracao = false,
   });
 }
 
@@ -71,6 +78,32 @@ class RespostaProcessamento extends RespostaIsolate {
     required this.sucesso,
     required this.resultadoJson,
     required this.tempoExecucaoMs,
+    this.erro,
+  });
+}
+
+class RespostaProgressoEtapa extends RespostaIsolate {
+  final int etapa;
+  final bool concluida;
+  final int tempoEtapaMs;
+  final List<String> caminhosImagens;
+  final String logsTexto;
+  final String? jsonDiagnosticoEtapa1;
+  final String? jsonDiagnosticoEtapa2;
+  final String? jsonDiagnosticoEtapa3;
+  final String? jsonDiagnosticoEtapa4;
+  final String? erro;
+
+  const RespostaProgressoEtapa({
+    required this.etapa,
+    required this.concluida,
+    this.tempoEtapaMs = 0,
+    this.caminhosImagens = const [],
+    this.logsTexto = '',
+    this.jsonDiagnosticoEtapa1,
+    this.jsonDiagnosticoEtapa2,
+    this.jsonDiagnosticoEtapa3,
+    this.jsonDiagnosticoEtapa4,
     this.erro,
   });
 }

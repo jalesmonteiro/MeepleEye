@@ -1,15 +1,189 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../dominio/entidades/celula_tabuleiro.dart';
 import '../../dominio/entidades/tipo_terreno.dart';
 import '../../nucleo/provedores/provedor_partida.dart';
 import '../widgets/grade_auditoria_tabuleiro.dart';
 import 'tela_captura_tabuleiro.dart';
 import 'tela_escolha_jogo.dart';
 
-/// Tela 3 — Resultado e Auditoria Visual da Pontuação.
+/// Tela 3 — Resultado e Auditoria Visual Interativa da Pontuação.
 class TelaResultadoPontuacao extends ConsumerWidget {
   const TelaResultadoPontuacao({super.key});
+
+  void _exibirBottomSheetEdicaoCelula(
+    BuildContext context,
+    WidgetRef ref,
+    CelulaTabuleiro celula,
+  ) {
+    TipoTerreno terrenoSelecionado = celula.terreno;
+    int coroasSelecionadas = celula.quantidadeCoroas;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setStateModal) {
+            final tema = Theme.of(context);
+            final esquemaCores = tema.colorScheme;
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 24,
+                right: 24,
+                top: 24,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: esquemaCores.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.edit_location_alt_rounded,
+                        color: esquemaCores.primary,
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Editar Célula [${celula.linha + 1}, ${celula.coluna + 1}]',
+                        style: tema.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Seleção de Tipo de Terreno
+                  Text(
+                    'Tipo de Terreno',
+                    style: tema.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: TipoTerreno.values.map((terreno) {
+                      final bool selecionado = terreno == terrenoSelecionado;
+                      return ChoiceChip(
+                        selected: selecionado,
+                        avatar: Icon(
+                          terreno.icone,
+                          size: 18,
+                          color: selecionado
+                              ? Colors.white
+                              : terreno.corPrincipal,
+                        ),
+                        label: Text(terreno.nomeExibicao),
+                        selectedColor: terreno.corPrincipal,
+                        labelStyle: TextStyle(
+                          color: selecionado ? Colors.white : esquemaCores.onSurface,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        onSelected: (val) {
+                          if (val) {
+                            setStateModal(() {
+                              terrenoSelecionado = terreno;
+                            });
+                          }
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Seleção de Quantidade de Coroas (0 a 3)
+                  Text(
+                    'Quantidade de Coroas',
+                    style: tema.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: List.generate(4, (idx) {
+                      final bool selecionado = idx == coroasSelecionadas;
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: ChoiceChip(
+                            selected: selecionado,
+                            label: Center(
+                              child: Text(
+                                idx == 0 ? '0' : '👑 x$idx',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: selecionado
+                                      ? Colors.white
+                                      : esquemaCores.onSurface,
+                                ),
+                              ),
+                            ),
+                            selectedColor: Colors.amber.shade800,
+                            onSelected: (val) {
+                              if (val) {
+                                setStateModal(() {
+                                  coroasSelecionadas = idx;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 28),
+
+                  // Botão Salvar e Recalcular
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        ref.read(provedorPartida.notifier).atualizarCelulaManual(
+                              celula.linha,
+                              celula.coluna,
+                              terrenoSelecionado,
+                              coroasSelecionadas,
+                            );
+                        Navigator.of(context).pop();
+                      },
+                      icon: const Icon(Icons.check_rounded),
+                      label: const Text('Salvar e Recalcular Placar'),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -27,9 +201,12 @@ class TelaResultadoPontuacao extends ConsumerWidget {
       );
     }
 
+    final int linhas = resultado.grade5x5.length;
+    final int colunas = resultado.grade5x5.isNotEmpty ? resultado.grade5x5[0].length : 5;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Auditoria de Pontuação'),
+        title: Text('Auditoria (${linhas}x$colunas)'),
         centerTitle: true,
       ),
       body: SafeArea(
@@ -89,12 +266,12 @@ class TelaResultadoPontuacao extends ConsumerWidget {
               ),
               const SizedBox(height: 24),
 
-              // Imagem Auditável do Tabuleiro com InteractiveViewer (Zoom/Pinça)
+              // Imagem Auditável do Tabuleiro Retificado com AspectRatio 1:1 e InteractiveViewer (Zoom e Toque 1-Tap)
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Tabuleiro Auditável 5x5',
+                    'Tabuleiro Auditável (${linhas}x$colunas)',
                     style: tema.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.bold,
                     ),
@@ -102,13 +279,13 @@ class TelaResultadoPontuacao extends ConsumerWidget {
                   Row(
                     children: [
                       Icon(
-                        Icons.zoom_in,
+                        Icons.touch_app_rounded,
                         size: 16,
                         color: esquemaCores.primary,
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        'Pinch to zoom',
+                        'Toque para editar',
                         style: tema.textTheme.bodySmall?.copyWith(
                           color: esquemaCores.primary,
                         ),
@@ -120,40 +297,45 @@ class TelaResultadoPontuacao extends ConsumerWidget {
               const SizedBox(height: 12),
               ClipRRect(
                 borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  height: 320,
-                  width: double.infinity,
-                  color: Colors.black,
-                  child: InteractiveViewer(
-                    maxScale: 4.0,
-                    minScale: 1.0,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        // Imagem de fundo do tabuleiro
-                        if (resultado.caminhoImagemLocal != null &&
-                            File(resultado.caminhoImagemLocal!).existsSync())
-                          Image.file(
-                            File(resultado.caminhoImagemLocal!),
-                            fit: BoxFit.cover,
-                          )
-                        else
-                          Container(
-                            color: esquemaCores.surfaceContainerHighest,
-                            child: const Center(
-                              child: Icon(
-                                Icons.grid_on_rounded,
-                                size: 80,
-                                color: Colors.white24,
+                child: AspectRatio(
+                  aspectRatio: 1.0,
+                  child: Container(
+                    color: Colors.black,
+                    child: InteractiveViewer(
+                      maxScale: 4.0,
+                      minScale: 1.0,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Imagem de fundo do tabuleiro retificado em proporção 1:1
+                          if (resultado.caminhoImagemLocal != null &&
+                              File(resultado.caminhoImagemLocal!).existsSync())
+                            Image.file(
+                              File(resultado.caminhoImagemLocal!),
+                              fit: BoxFit.fill,
+                            )
+                          else
+                            Container(
+                              color: esquemaCores.surfaceContainerHighest,
+                              child: const Center(
+                                child: Icon(
+                                  Icons.grid_on_rounded,
+                                  size: 80,
+                                  color: Colors.white24,
+                                ),
                               ),
                             ),
-                          ),
 
-                        // Sobreposição auditável da grade 5x5 e coroas
-                        GradeAuditoriaTabuleiro(
-                          grade5x5: resultado.grade5x5,
-                        ),
-                      ],
+                          // Sobreposição auditável da grade e coroas com callback de toque
+                          GradeAuditoriaTabuleiro(
+                            grade5x5: resultado.grade5x5,
+                            aoTocarCelula: (l, c) {
+                              final celula = resultado.grade5x5[l][c];
+                              _exibirBottomSheetEdicaoCelula(context, ref, celula);
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

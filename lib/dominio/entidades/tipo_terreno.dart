@@ -76,24 +76,30 @@ extension ExtensaoTipoTerreno on TipoTerreno {
     }
   }
 
+  /// Mapeia os nomes das classes exportados pelo modelo Python para os enums de TipoTerreno.
   static TipoTerreno deTexto(String texto) {
     final limpo = texto.trim().toLowerCase();
     switch (limpo) {
+      case 'deserto':
       case 'campo':
         return TipoTerreno.campo;
-      case 'floresta':
-        return TipoTerreno.floresta;
+      case 'oceano':
       case 'lago':
         return TipoTerreno.lago;
-      case 'pântano':
-      case 'pantano':
-        return TipoTerreno.pantano;
+      case 'planicie':
       case 'pasto':
         return TipoTerreno.pasto;
+      case 'mineracao':
       case 'mina':
         return TipoTerreno.mina;
+      case 'floresta':
+        return TipoTerreno.floresta;
+      case 'pantano':
+      case 'pântano':
+        return TipoTerreno.pantano;
       case 'castelo':
         return TipoTerreno.castelo;
+      case 'vazio':
       default:
         return TipoTerreno.vazio;
     }

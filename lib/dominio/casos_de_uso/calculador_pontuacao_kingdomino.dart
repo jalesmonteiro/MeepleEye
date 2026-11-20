@@ -6,6 +6,7 @@ import '../entidades/tipo_terreno.dart';
 /// Caso de uso encarregado de calcular a pontuação de Kingdomino/Reinos de Dominó.
 class CalculadorPontuacaoKingdomino {
   /// Executa o algoritmo de BFS/Flood-Fill para agrupar células contíguas do mesmo terreno.
+  /// Suporta grades dinâmicas N x M (5x5, 6x6, 7x7, etc.).
   ResultadoPontuacao calcularPontuacao({
     required List<List<CelulaTabuleiro>> grade,
     required bool usaHarmonia,
@@ -14,6 +15,22 @@ class CalculadorPontuacaoKingdomino {
   }) {
     final int linhas = grade.length;
     final int colunas = grade.isNotEmpty ? grade[0].length : 0;
+
+    if (linhas == 0 || colunas == 0) {
+      return ResultadoPontuacao(
+        pontuacaoTotal: 0,
+        pontosTerritorios: 0,
+        pontosBonusHarmonia: 0,
+        pontosBonusReinoDoMeio: 0,
+        regioes: const [],
+        grade5x5: grade,
+        bonusHarmoniaAtivo: usaHarmonia,
+        bonusReinoDoMeioAtivo: usaReinoDoMeio,
+        caminhoImagemLocal: caminhoImagemLocal,
+        dataCalculo: DateTime.now(),
+      );
+    }
+
     final List<List<bool>> visitados = List.generate(
       linhas,
       (_) => List.filled(colunas, false),
@@ -78,12 +95,12 @@ class CalculadorPontuacaoKingdomino {
     // Pontos totais das regiões
     final int pontosTerritorios = regioesCalculadas.fold(0, (soma, r) => soma + r.pontos);
 
-    // Validação de Bônus Harmonia (+5 pts): Tabuleiro 5x5 completo sem vazios
+    // Validação de Bônus Harmonia (+5 pts): Tabuleiro completo sem células vazias
     bool harmoniaConquistada = false;
-    if (usaHarmonia && linhas == 5 && colunas == 5) {
+    if (usaHarmonia) {
       bool contemVazio = false;
-      for (int l = 0; l < 5; l++) {
-        for (int c = 0; c < 5; c++) {
+      for (int l = 0; l < linhas; l++) {
+        for (int c = 0; c < colunas; c++) {
           if (grade[l][c].terreno == TipoTerreno.vazio) {
             contemVazio = true;
             break;
@@ -94,10 +111,12 @@ class CalculadorPontuacaoKingdomino {
     }
     final int pontosBonusHarmonia = harmoniaConquistada ? 5 : 0;
 
-    // Validação de Bônus Reino do Meio (+10 pts): Castelo na célula central [2][2]
+    // Validação de Bônus Reino do Meio (+10 pts): Castelo na célula central (para dimensões ímpares)
     bool reinoDoMeioConquistado = false;
-    if (usaReinoDoMeio && linhas == 5 && colunas == 5) {
-      if (grade[2][2].terreno == TipoTerreno.castelo) {
+    if (usaReinoDoMeio && linhas % 2 == 1 && colunas % 2 == 1) {
+      final int centroLinha = linhas ~/ 2;
+      final int centroColuna = colunas ~/ 2;
+      if (grade[centroLinha][centroColuna].terreno == TipoTerreno.castelo) {
         reinoDoMeioConquistado = true;
       }
     }
@@ -140,7 +159,7 @@ class CalculadorPontuacaoKingdomino {
         const CelulaTabuleiro(linha: 2, coluna: 0, terreno: TipoTerreno.pantano, quantidadeCoroas: 0),
         const CelulaTabuleiro(linha: 2, coluna: 1, terreno: TipoTerreno.pantano, quantidadeCoroas: 0),
         const CelulaTabuleiro(linha: 2, coluna: 2, terreno: TipoTerreno.castelo, quantidadeCoroas: 0),
-        const CelulaTabuleiro(linha: 2, coluna: 3, terreno: TipoTerreno.mina, quantidadeCoroas: 1),
+        const CelulaTabuleiro(linha: 3, coluna: 3, terreno: TipoTerreno.mina, quantidadeCoroas: 1),
         const CelulaTabuleiro(linha: 2, coluna: 4, terreno: TipoTerreno.lago, quantidadeCoroas: 1),
       ],
       [

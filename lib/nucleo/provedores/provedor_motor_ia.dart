@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import '../../dados/modelos/metadados_modelos.dart';
 import '../../dados/repositorios/repositorio_modelos.dart';
 import '../isolates/gerenciador_isolate_ia.dart';
@@ -72,12 +73,16 @@ class NotificadorMotorIa extends AsyncNotifier<EstadoMotorIa> {
         metadados.arquivoClassificador,
       );
 
-      // 3. Inicializa o Isolate persistente em segundo plano
+      // 3. Obtém o diretório temporário na thread principal (Main UI Thread)
+      final dirTemp = await getTemporaryDirectory();
+
+      // 4. Inicializa o Isolate persistente em segundo plano
       final gerenciador = GerenciadorIsolateIa();
       final resultadoInit = await gerenciador.inicializar(
         metadados: metadados,
         caminhoDetectorDisco: caminhoDetector,
         caminhoClassificadorDisco: caminhoClassificador,
+        diretorioTemporario: dirTemp.path,
       );
 
       cronometro.stop();
@@ -101,6 +106,19 @@ class NotificadorMotorIa extends AsyncNotifier<EstadoMotorIa> {
         tempoInicializacaoMs: cronometro.elapsedMilliseconds,
         status: 'Falha de inicialização: $e',
         ultimoErro: e.toString(),
+      );
+    }
+  }
+
+  /// Registra no estado as métricas reais de diagnóstico vinda da última análise de imagem.
+  void registrarDiagnosticoExecucaoReal(Map<String, dynamic> diagnostico) {
+    final estadoAtual = state.value;
+    if (estadoAtual != null) {
+      state = AsyncData(
+        estadoAtual.copiarCom(
+          status: 'Última execução real concluída com sucesso',
+          ultimoDiagnostico: diagnostico,
+        ),
       );
     }
   }
