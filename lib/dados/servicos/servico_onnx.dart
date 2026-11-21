@@ -9,7 +9,7 @@ class ResultadoDetector {
   final List<List<double>> caixasDetetadas; // [N, 4] -> cx, cy, w, h normalizados
   final List<int> rotulosDetetados;        // [N]
   final List<double> pontuacoesConfianca;   // [N]
-  final List<List<double>> mascaras;        // [N, 162*162] flatten ou [162, 162]
+  final List<List<double>> mascaras;
   final List<Map<String, dynamic>> top5Deteccoes;
   final Map<String, dynamic> deteccaoEscolhida;
 
@@ -133,7 +133,7 @@ class ServicoOnnx {
     }
   }
 
-  /// Executa a inferência real no detector de tabuleiro RF-DETR [1, 3, 648, 648].
+  /// Executa a inferência real no detector de tabuleiro RF-DETR.
   Future<ResultadoDetector> executarDetector(Float32List tensorEntrada) async {
     if (_caminhoDetector != null) {
       _recriarSessaoDetector();
@@ -144,7 +144,8 @@ class ServicoOnnx {
     }
 
     final copiaBuffer = Float32List.fromList(tensorEntrada);
-    final dim = _metadados?.dimensaoDetector ?? 648;
+    final dim = _metadados?.dimensaoDetector ?? 564;
+    final dimMascara = _metadados?.dimensaoMascaraDetector ?? (dim ~/ 4);
     final OrtValue tensorInput = OrtValueTensor.createTensorWithDataList(
       copiaBuffer,
       [1, 3, dim, dim],
@@ -184,11 +185,11 @@ class ServicoOnnx {
             final firstElement = firstBatch[0];
             if (firstElement is List<dynamic>) {
               if (firstElement.length == 4) {
-                valDets = val; // [1, 100, 4]
-              } else if (firstElement.length == 2) {
-                valLabels = val; // [1, 100, 2]
-              } else if (firstElement.length == 162 || firstElement.length == 162 * 162) {
-                valMasks = val; // [1, 100, 162, 162]
+                valDets = val; // [1, Q, 4]
+              } else if (firstElement.length <= 4 && firstElement.length != 4) {
+                valLabels = val; // [1, Q, 1] ou [1, Q, 2]
+              } else if (firstElement.length == dimMascara || firstElement.length == dimMascara * dimMascara) {
+                valMasks = val; // [1, Q, dimMascara, dimMascara]
               }
             }
           }
@@ -203,7 +204,7 @@ class ServicoOnnx {
         throw Exception('Não foi possível extrair os tensores dets e labels do detector.');
       }
 
-      final double limiar = _metadados?.limiarConfiancaDetector ?? 0.5;
+      final double limiar = _metadados?.limiarConfiancaDetector ?? 0.35;
       final int idxClasseAlvo = _metadados?.indiceClasseTabuleiro ?? 0;
 
       final List<dynamic> listaLabels = valLabels as List<dynamic>;
@@ -223,15 +224,15 @@ class ServicoOnnx {
 
       for (int i = 0; i < batchLabels.length; i++) {
         final row = batchLabels[i] as List<dynamic>;
-        final double logitAlvo = (row[idxClasseAlvo] as num).toDouble();
+        final double logitAlvo = (row.length > idxClasseAlvo ? row[idxClasseAlvo] : row[0] as num).toDouble();
         final double score = 1.0 / (1.0 + math.exp(-logitAlvo)); // Sigmoid
 
         int pixelsValidos = 0;
         List<double> mascaraFlatten = [];
 
         if (batchMasks != null && i < batchMasks.length) {
-          final List<dynamic> mask162x162 = batchMasks[i] as List<dynamic>;
-          for (final rowMask in mask162x162) {
+          final List<dynamic> maskDim = batchMasks[i] as List<dynamic>;
+          for (final rowMask in maskDim) {
             if (rowMask is List<dynamic>) {
               for (final val in rowMask) {
                 final double logitMascara = (val as num).toDouble();
@@ -250,7 +251,7 @@ class ServicoOnnx {
           }
         }
 
-        final double areaRelativa = pixelsValidos / (162.0 * 162.0);
+        final double areaRelativa = pixelsValidos / (dimMascara * dimMascara).toDouble();
         
         topDeteccoesBrutas.add({
           'confianca': score,
@@ -341,17 +342,17 @@ class ServicoOnnx {
       double maskMin = 0.0;
       double maskMax = 0.0;
       int maskPositivos = 0;
-      List<double> linhaCentral162 = [];
+      List<double> linhaCentralMascara = [];
 
       if (melhorMascaraLogits.isNotEmpty) {
         maskMin = melhorMascaraLogits.reduce(math.min);
         maskMax = melhorMascaraLogits.reduce(math.max);
         maskPositivos = melhorMascaraLogits.where((v) => v > 0.0).length;
 
-        const int startIdx = 81 * 162;
-        const int endIdx = startIdx + 162;
+        final int startIdx = (dimMascara ~/ 2) * dimMascara;
+        final int endIdx = startIdx + dimMascara;
         if (endIdx <= melhorMascaraLogits.length) {
-          linhaCentral162 = melhorMascaraLogits
+          linhaCentralMascara = melhorMascaraLogits
               .sublist(startIdx, endIdx)
               .map((v) => double.parse(v.toStringAsFixed(4)))
               .toList();
@@ -361,10 +362,10 @@ class ServicoOnnx {
       final Map<String, dynamic> deteccaoEscolhidaMap = {
         'confianca_sigmoid': melhorConfiancaSigmoid,
         'caixa_cx_cy_w_h': melhorCaixa,
-        'mascara_162_min': double.parse(maskMin.toStringAsFixed(6)),
-        'mascara_162_max': double.parse(maskMax.toStringAsFixed(6)),
-        'mascara_162_positivos': maskPositivos,
-        'mascara_162_linha_central': linhaCentral162,
+        'mascara_${dimMascara}_min': double.parse(maskMin.toStringAsFixed(6)),
+        'mascara_${dimMascara}_max': double.parse(maskMax.toStringAsFixed(6)),
+        'mascara_${dimMascara}_positivos': maskPositivos,
+        'mascara_${dimMascara}_linha_central': linhaCentralMascara,
       };
 
       return ResultadoDetector(

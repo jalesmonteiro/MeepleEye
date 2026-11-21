@@ -6,6 +6,7 @@ class MetadadosModelos {
   final String nomeJogo;
   final String versaoModelo;
   final int dimensaoDetector;
+  final int dimensaoMascaraDetector;
   final int dimensaoClassificador;
   final List<double> mediasRgb;
   final List<double> desviosRgb;
@@ -25,6 +26,7 @@ class MetadadosModelos {
     required this.nomeJogo,
     required this.versaoModelo,
     required this.dimensaoDetector,
+    required this.dimensaoMascaraDetector,
     required this.dimensaoClassificador,
     required this.mediasRgb,
     required this.desviosRgb,
@@ -47,12 +49,28 @@ class MetadadosModelos {
 
     final String versao = (json['versao_pipeline'] as String?) ??
         (json['versaoModelo'] as String?) ??
-        '1.0.0';
+        '2.0.0';
 
     // Detector
     final int dimDet = (detectorMap?['tamanho_entrada'] as int?) ??
         (json['dimensaoDetector'] as int?) ??
-        648;
+        564;
+
+    int dimMasc = dimDet ~/ 4;
+    final List<dynamic>? saidasDet = detectorMap?['tensores_saida'] as List<dynamic>?;
+    if (saidasDet != null) {
+      for (final out in saidasDet) {
+        if (out is Map<String, dynamic>) {
+          final nomeOut = out['nome'] as String? ?? '';
+          if (nomeOut.toLowerCase().contains('mask')) {
+            final shape = out['formato'] as List<dynamic>?;
+            if (shape != null && shape.length >= 3) {
+              dimMasc = (shape[2] as num).toInt();
+            }
+          }
+        }
+      }
+    }
 
     final List<double> medias = (detectorMap?['media_normalizacao_rgb'] as List<dynamic>?)
             ?.map((e) => (e as num).toDouble())
@@ -72,10 +90,10 @@ class MetadadosModelos {
 
     final double limiarConf = (detectorMap?['limiar_confianca'] as num?)?.toDouble() ??
         (json['limiarConfiancaDetector'] as num?)?.toDouble() ??
-        0.5;
+        0.35;
 
     final Map<String, dynamic>? mapaClasses = detectorMap?['mapa_classes'] as Map<String, dynamic>?;
-    final String classePrincipal = (mapaClasses?['principal'] as String?) ?? 'reino_principal';
+    final String classePrincipal = (mapaClasses?['principal'] as String?) ?? 'tabuleiro';
 
     final int idxClasseTab = (detectorMap?['indice_classe_principal'] as int?) ??
         (detectorMap?['indice_classe_tabuleiro'] as int?) ??
@@ -84,7 +102,7 @@ class MetadadosModelos {
 
     final String arqDetNome = (detectorMap?['arquivo'] as String?) ??
         (json['arquivoDetector'] as String?) ??
-        'detector_tabuleiro_rfdetr_fp16.onnx';
+        'melhor_detector_d3_mobile_20q_int8.onnx';
     final String arqDet = arqDetNome.startsWith('assets/')
         ? arqDetNome
         : 'assets/modelos/$arqDetNome';
@@ -131,7 +149,7 @@ class MetadadosModelos {
 
     final String arqClassNome = (classificadorMap?['arquivo'] as String?) ??
         (json['arquivoClassificador'] as String?) ??
-        'classificador_celulas_fp16.onnx';
+        'melhor_classificador_fase1_fp32.onnx';
     final String arqClass = arqClassNome.startsWith('assets/')
         ? arqClassNome
         : 'assets/modelos/$arqClassNome';
@@ -150,6 +168,7 @@ class MetadadosModelos {
       nomeJogo: (json['nomeJogo'] as String?) ?? 'Kingdomino',
       versaoModelo: versao,
       dimensaoDetector: dimDet,
+      dimensaoMascaraDetector: dimMasc,
       dimensaoClassificador: dimClass,
       mediasRgb: medias,
       desviosRgb: desvios,
@@ -172,6 +191,7 @@ class MetadadosModelos {
       'nomeJogo': nomeJogo,
       'versaoModelo': versaoModelo,
       'dimensaoDetector': dimensaoDetector,
+      'dimensaoMascaraDetector': dimensaoMascaraDetector,
       'dimensaoClassificador': dimensaoClassificador,
       'mediasRgb': mediasRgb,
       'desviosRgb': desviosRgb,
@@ -197,8 +217,9 @@ class MetadadosModelos {
     } catch (e) {
       return const MetadadosModelos(
         nomeJogo: 'Kingdomino',
-        versaoModelo: '1.0.0-fp16',
-        dimensaoDetector: 648,
+        versaoModelo: '2.0.0',
+        dimensaoDetector: 564,
+        dimensaoMascaraDetector: 141,
         dimensaoClassificador: 160,
         mediasRgb: [0.485, 0.456, 0.406],
         desviosRgb: [0.229, 0.224, 0.225],
@@ -206,9 +227,9 @@ class MetadadosModelos {
         nomeTensorEntradaClassificador: 'imagem',
         tensoresSaidaDetector: ['dets', 'labels', 'masks'],
         tensoresSaidaClassificador: ['logits_terreno', 'logits_coroas'],
-        limiarConfiancaDetector: 0.5,
+        limiarConfiancaDetector: 0.35,
         indiceClasseTabuleiro: 0,
-        nomeClassePrincipal: 'reino_principal',
+        nomeClassePrincipal: 'tabuleiro',
         classesTerreno: [
           'castelo',
           'deserto',
@@ -220,8 +241,8 @@ class MetadadosModelos {
           'vazio'
         ],
         classesCoroas: [0, 1, 2, 3],
-        arquivoDetector: 'assets/modelos/detector_tabuleiro_rfdetr_fp16.onnx',
-        arquivoClassificador: 'assets/modelos/classificador_celulas_fp16.onnx',
+        arquivoDetector: 'assets/modelos/melhor_detector_d3_mobile_20q_int8.onnx',
+        arquivoClassificador: 'assets/modelos/melhor_classificador_fase1_fp32.onnx',
       );
     }
   }

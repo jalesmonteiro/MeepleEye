@@ -58,10 +58,10 @@ class ResultadoFatiamentoGrade {
 /// Serviço responsável pelo pipeline geométrico utilizando `opencv_dart`:
 /// pré-processamento NCHW, ajuste de retas RANSAC/Huber nos 4 lados, homografia top-down e fatiamento da grade por perfil de vincos.
 class ServicoGeometria {
-  /// Redimensiona a foto original para `648x648` e gera o tensor Float32List NCHW normalizado.
+  /// Redimensiona a foto original para a dimensão do detector e gera o tensor Float32List NCHW normalizado.
   Float32List preprocessarImagemDetector(
     cv.Mat matOriginal, {
-    int dimensaoDetector = 648,
+    int dimensaoDetector = 564,
     required List<double> mediasRgb,
     required List<double> desviosRgb,
   }) {
@@ -108,7 +108,8 @@ class ServicoGeometria {
   String gerarImagemDebugDetector({
     required cv.Mat matOriginal,
     required List<double> caixaNormalizada,
-    required List<double> mascaraFlatten162,
+    required List<double> mascaraFlatten,
+    required int dimensaoMascara,
     required double confianca,
     required String diretorioTemporario,
   }) {
@@ -127,16 +128,16 @@ class ServicoGeometria {
     final int y2 = (cy + h / 2).toInt().clamp(0, origAlt - 1);
 
     // Sobrelapamento da máscara verde semitransparente se disponível
-    if (mascaraFlatten162.length == 162 * 162) {
+    if (mascaraFlatten.length == dimensaoMascara * dimensaoMascara) {
       try {
         final mascaraMat = cv.Mat.create(
-          rows: 162,
-          cols: 162,
+          rows: dimensaoMascara,
+          cols: dimensaoMascara,
           type: cv.MatType.CV_32FC1,
         );
-        for (int r = 0; r < 162; r++) {
-          for (int c = 0; c < 162; c++) {
-            double logit = mascaraFlatten162[r * 162 + c];
+        for (int r = 0; r < dimensaoMascara; r++) {
+          for (int c = 0; c < dimensaoMascara; c++) {
+            double logit = mascaraFlatten[r * dimensaoMascara + c];
             mascaraMat.set<double>(r, c, logit > 0.0 ? 255.0 : 0.0);
           }
         }
@@ -187,10 +188,11 @@ class ServicoGeometria {
     return caminhoDebug;
   }
 
-  /// Processa a máscara `162x162` do detector, ajusta as 4 bordas com Huber e aplica a homografia top-down.
+  /// Processa a máscara do detector, ajusta as 4 bordas com Huber e aplica a homografia top-down.
   Future<ResultadoHomografia> extrairETransformarTabuleiro({
     required cv.Mat matOriginal,
-    required List<double> mascaraFlatten162,
+    required List<double> mascaraFlatten,
+    required int dimensaoMascara,
     required List<double> caixaNormalizada,
     required String diretorioTemporario,
     bool modoDepuracao = false,
@@ -207,17 +209,17 @@ class ServicoGeometria {
     int qtdPontosContorno = 0;
     String caminhoDebugCantos = '';
 
-    if (mascaraFlatten162.length == 162 * 162) {
+    if (mascaraFlatten.length == dimensaoMascara * dimensaoMascara) {
       try {
         final mascaraMat = cv.Mat.create(
-          rows: 162,
-          cols: 162,
+          rows: dimensaoMascara,
+          cols: dimensaoMascara,
           type: cv.MatType.CV_32FC1,
         );
 
-        for (int r = 0; r < 162; r++) {
-          for (int c = 0; c < 162; c++) {
-            mascaraMat.set<double>(r, c, mascaraFlatten162[r * 162 + c]);
+        for (int r = 0; r < dimensaoMascara; r++) {
+          for (int c = 0; c < dimensaoMascara; c++) {
+            mascaraMat.set<double>(r, c, mascaraFlatten[r * dimensaoMascara + c]);
           }
         }
 
@@ -229,11 +231,21 @@ class ServicoGeometria {
         ).$2;
         final mascara8u = mascaraBinaria.convertTo(cv.MatType.CV_8UC1);
 
+        // Erosão morfológica 3x3 (1 iteração) para compensar dilatação da máscara
+        final kernelErosao = cv.getStructuringElement(cv.MORPH_RECT, (3, 3));
+        final mascaraErodida = cv.erode(mascara8u, kernelErosao, iterations: 1);
+        kernelErosao.dispose();
+
         final mascaraRedimensionada = cv.resize(
-          mascara8u,
+          mascaraErodida,
           (origLarg, origAlt),
           interpolation: cv.INTER_LINEAR,
         );
+
+        mascaraMat.dispose();
+        mascaraBinaria.dispose();
+        mascara8u.dispose();
+        mascaraErodida.dispose();
 
         final contornos = cv.findContours(
           mascaraRedimensionada,
@@ -256,33 +268,54 @@ class ServicoGeometria {
           final pontosContorno = maiorContorno.toList();
           qtdPontosContorno = pontosContorno.length;
 
-          final minRect = cv.minAreaRect(maiorContorno);
-          final boxPts = cv.boxPoints(minRect).toList();
+          // 1. Busca binária no cv.approxPolyDP (30 iterações variando epsilon)
+          final double perimetro = cv.arcLength(maiorContorno, true);
+          double low = 0.001 * perimetro;
+          double high = 0.20 * perimetro;
+          List<cv.Point2f> verticesPoligonais = [];
 
-          final List<cv.Point2f> verticesHuber = _ajustarRetasHuber(
-            pontosContorno,
-            boxPts,
-          );
-
-          if (verticesHuber.length == 4) {
-            vertices = _ordenarVertices(verticesHuber);
-            metodoUsado = 'AjusteRetasHuber';
-          } else {
-            final epsilon = 0.02 * cv.arcLength(maiorContorno, true);
-            final approx = cv.approxPolyDP(maiorContorno, epsilon, true);
-            final approxPts = approx.toList();
-
-            if (approxPts.length == 4) {
-              final List<cv.Point2f> pontosAjustados = approxPts
+          for (int iter = 0; iter < 30; iter++) {
+            final double mid = (low + high) / 2.0;
+            final approx = cv.approxPolyDP(maiorContorno, mid, true);
+            final approxList = approx.toList();
+            if (approxList.length == 4) {
+              verticesPoligonais = approxList
                   .map((pt) => cv.Point2f(pt.x.toDouble(), pt.y.toDouble()))
                   .toList();
-              vertices = _ordenarVertices(pontosAjustados);
-              metodoUsado = 'ApproxPolyDP';
+              metodoUsado = 'BuscaBinariaApproxPolyDP';
+              break;
+            } else if (approxList.length > 4) {
+              low = mid;
             } else {
-              vertices = _ordenarVertices(boxPts);
+              high = mid;
+            }
+          }
+
+          if (verticesPoligonais.length == 4) {
+            vertices = _ordenarVertices(verticesPoligonais);
+          } else {
+            // 2. Fallback: Envolvente convexa + Poda iterativa do vértice de menor área triangular
+            final hullVec = cv.convexHull(maiorContorno);
+            final hullPts = hullVec.toList();
+
+            if (hullPts.length >= 4) {
+              final ptsPodados = _podarVerticesTriangulares(hullPts);
+              if (ptsPodados.length == 4) {
+                vertices = _ordenarVertices(ptsPodados);
+                metodoUsado = 'EnvolventeConvexaPodaTriangular';
+              } else {
+                final minRect = cv.minAreaRect(maiorContorno);
+                vertices = _ordenarVertices(cv.boxPoints(minRect).toList());
+                metodoUsado = 'MinAreaRect';
+              }
+            } else {
+              final minRect = cv.minAreaRect(maiorContorno);
+              vertices = _ordenarVertices(cv.boxPoints(minRect).toList());
               metodoUsado = 'MinAreaRect';
             }
           }
+
+          mascaraRedimensionada.dispose();
 
           // Se modoDepuracao == true, gera imagem anotada da Etapa 2 (Contorno + 4 Vértices Numerados)
           if (modoDepuracao) {
@@ -516,7 +549,7 @@ class ServicoGeometria {
 
     for (int k = 1; k < colunas; k++) {
       final double posNominal = k * largCelulaNom;
-      final double raioBusca = 0.06 * largCelulaNom;
+      final double raioBusca = 0.08 * largCelulaNom;
 
       final int minIdx = (posNominal - raioBusca).toInt().clamp(0, largRet - 1);
       final int maxIdx = (posNominal + raioBusca).toInt().clamp(0, largRet - 1);
@@ -529,12 +562,12 @@ class ServicoGeometria {
           melhorC = c;
         }
       }
-      cortesX[k] = 0.5 * melhorC.toDouble() + 0.5 * posNominal;
+      cortesX[k] = 0.65 * melhorC.toDouble() + 0.35 * posNominal;
     }
 
     for (int k = 1; k < linhas; k++) {
       final double posNominal = k * altCelulaNom;
-      final double raioBusca = 0.06 * altCelulaNom;
+      final double raioBusca = 0.08 * altCelulaNom;
 
       final int minIdx = (posNominal - raioBusca).toInt().clamp(0, altRet - 1);
       final int maxIdx = (posNominal + raioBusca).toInt().clamp(0, altRet - 1);
@@ -547,7 +580,7 @@ class ServicoGeometria {
           melhorR = r;
         }
       }
-      cortesY[k] = 0.5 * melhorR.toDouble() + 0.5 * posNominal;
+      cortesY[k] = 0.65 * melhorR.toDouble() + 0.35 * posNominal;
     }
 
     // Montagem do tensor de lote NCHW [lote, 3, 160, 160] em ordem RGB
@@ -575,12 +608,13 @@ class ServicoGeometria {
         final double cellW = xEnd - xStart;
         final double cellH = yEnd - yStart;
 
-        const double margem = 4.0;
+        final double margemW = 0.03 * cellW;
+        final double margemH = 0.03 * cellH;
 
-        final int x = (xStart + margem).toInt().clamp(0, largRet - 1);
-        final int y = (yStart + margem).toInt().clamp(0, altRet - 1);
-        final int w = (cellW - 2 * margem).toInt().clamp(1, largRet - x);
-        final int h = (cellH - 2 * margem).toInt().clamp(1, altRet - y);
+        final int x = (xStart + margemW).toInt().clamp(0, largRet - 1);
+        final int y = (yStart + margemH).toInt().clamp(0, altRet - 1);
+        final int w = (cellW - 2 * margemW).toInt().clamp(1, largRet - x);
+        final int h = (cellH - 2 * margemH).toInt().clamp(1, altRet - y);
 
         final roiRect = cv.Rect(x, y, w, h);
         final matCropBgr = matRetificada.region(roiRect).clone();
@@ -903,102 +937,8 @@ Estatísticas do Tensor Normalizado:
       final int rIdx = (alt * (k / gridDim)).toInt().clamp(0, alt - 1);
       soma += perfilX[cIdx] + perfilY[rIdx];
     }
-    return soma;
-  }
-
-  /// Ajusta 4 retas usando `cv.fitLine` com a perda robusta Huber (`DIST_HUBER`).
-  List<cv.Point2f> _ajustarRetasHuber(
-    List<cv.Point> pontosContorno,
-    List<cv.Point2f> boxPts,
-  ) {
-    if (pontosContorno.length < 12 || boxPts.length != 4) return [];
-
-    final List<List<cv.Point>> grupos = [[], [], [], []];
-
-    for (final pt in pontosContorno) {
-      final p2f = cv.Point2f(pt.x.toDouble(), pt.y.toDouble());
-      int menorArestaIdx = 0;
-      double menorDist = double.infinity;
-
-      for (int i = 0; i < 4; i++) {
-        final a = boxPts[i];
-        final b = boxPts[(i + 1) % 4];
-        final dist = _distanciaPontoSegmento(p2f, a, b);
-        if (dist < menorDist) {
-          menorDist = dist;
-          menorArestaIdx = i;
-        }
-      }
-
-      grupos[menorArestaIdx].add(pt);
-    }
-
-    final List<List<double>> retas = [];
-
-    for (int i = 0; i < 4; i++) {
-      if (grupos[i].length < 3) return [];
-      try {
-        final vecPts = cv.VecPoint.fromList(grupos[i]);
-        final fitRes = cv.fitLine(vecPts, cv.DIST_HUBER, 0, 0.01, 0.01);
-        retas.add([
-          fitRes.at<double>(0, 0),
-          fitRes.at<double>(1, 0),
-          fitRes.at<double>(2, 0),
-          fitRes.at<double>(3, 0),
-        ]);
-      } catch (_) {
-        return [];
-      }
-    }
-
-    if (retas.length != 4) return [];
-
-    final List<cv.Point2f> intersecoes = [];
-    for (int i = 0; i < 4; i++) {
-      final r1 = retas[i];
-      final r2 = retas[(i + 1) % 4];
-      final pt = _intersectarRetas(r1, r2);
-      if (pt == null) return [];
-      intersecoes.add(pt);
-    }
-
-    return intersecoes;
-  }
-
-  /// Calcula a interseção entre duas retas paramétricas [vx, vy, x0, y0].
-  cv.Point2f? _intersectarRetas(List<double> r1, List<double> r2) {
-    final double vx1 = r1[0], vy1 = r1[1], x1 = r1[2], y1 = r1[3];
-    final double vx2 = r2[0], vy2 = r2[1], x2 = r2[2], y2 = r2[3];
-
-    final double det = vx1 * vy2 - vy1 * vx2;
-    if (det.abs() < 1e-5) return null;
-
-    final double t = ((x2 - x1) * vy2 - (y2 - y1) * vx2) / det;
-    final double px = x1 + t * vx1;
-    final double py = y1 + t * vy1;
-
-    return cv.Point2f(px, py);
-  }
-
-  double _distanciaPontoSegmento(cv.Point2f p, cv.Point2f a, cv.Point2f b) {
-    final double abx = b.x - a.x;
-    final double aby = b.y - a.y;
-    final double apx = p.x - a.x;
-    final double apy = p.y - a.y;
-
-    final double lenSq = abx * abx + aby * aby;
-    if (lenSq == 0) return math.sqrt(apx * apx + apy * apy);
-
-    double t = (apx * abx + apy * aby) / lenSq;
-    t = t.clamp(0.0, 1.0);
-
-    final double projX = a.x + t * abx;
-    final double projY = a.y + t * aby;
-
-    final double dx = p.x - projX;
-    final double dy = p.y - projY;
-
-    return math.sqrt(dx * dx + dy * dy);
+    final int divisorias = gridDim - 1;
+    return divisorias > 0 ? (soma / divisorias) : soma;
   }
 
   List<cv.Point2f> _obterVerticesDaCaixa(
@@ -1032,17 +972,81 @@ Estatísticas do Tensor Normalizado:
     ];
   }
 
+  List<cv.Point2f> _podarVerticesTriangulares(List<dynamic> pontosHull) {
+    List<cv.Point2f> pts = pontosHull.map((pt) {
+      if (pt is cv.Point2f) return pt;
+      if (pt is cv.Point) return cv.Point2f(pt.x.toDouble(), pt.y.toDouble());
+      if (pt is List && pt.length >= 2) {
+        return cv.Point2f((pt[0] as num).toDouble(), (pt[1] as num).toDouble());
+      }
+      return cv.Point2f(0, 0);
+    }).toList();
+
+    while (pts.length > 4) {
+      int piorIndex = -1;
+      double menorArea = double.infinity;
+
+      for (int i = 0; i < pts.length; i++) {
+        final p1 = pts[(i - 1 + pts.length) % pts.length];
+        final p2 = pts[i];
+        final p3 = pts[(i + 1) % pts.length];
+
+        final double area = 0.5 *
+            (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y))
+                .abs();
+
+        if (area < menorArea) {
+          menorArea = area;
+          piorIndex = i;
+        }
+      }
+
+      if (piorIndex != -1) {
+        pts.removeAt(piorIndex);
+      } else {
+        break;
+      }
+    }
+
+    return pts;
+  }
+
   List<cv.Point2f> _ordenarVertices(List<cv.Point2f> pts) {
     if (pts.length != 4) return pts;
-    pts.sort((a, b) => (a.x + a.y).compareTo(b.x + b.y));
-    final topLeft = pts[0];
-    final bottomRight = pts[3];
 
-    final restantes = [pts[1], pts[2]];
-    restantes.sort((a, b) => (a.y - a.x).compareTo(b.y - b.x));
-    final topRight = restantes[0];
-    final bottomLeft = restantes[1];
+    double cx = 0;
+    double cy = 0;
+    for (final p in pts) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= 4.0;
+    cy /= 4.0;
 
-    return [topLeft, topRight, bottomRight, bottomLeft];
+    final List<Map<String, dynamic>> ordenadosPorAngulo = pts.map((p) {
+      final angulo = math.atan2(p.y - cy, p.x - cx);
+      return {'p': p, 'angulo': angulo};
+    }).toList();
+
+    ordenadosPorAngulo.sort((a, b) => (a['angulo'] as double).compareTo(b['angulo'] as double));
+
+    final List<cv.Point2f> listaClockwise = ordenadosPorAngulo.map((item) => item['p'] as cv.Point2f).toList();
+
+    int idxMenorSoma = 0;
+    double menorSoma = listaClockwise[0].x + listaClockwise[0].y;
+    for (int i = 1; i < 4; i++) {
+      final soma = listaClockwise[i].x + listaClockwise[i].y;
+      if (soma < menorSoma) {
+        menorSoma = soma;
+        idxMenorSoma = i;
+      }
+    }
+
+    final List<cv.Point2f> verticesFinais = [];
+    for (int i = 0; i < 4; i++) {
+      verticesFinais.add(listaClockwise[(idxMenorSoma + i) % 4]);
+    }
+
+    return verticesFinais;
   }
 }

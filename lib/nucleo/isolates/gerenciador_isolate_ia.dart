@@ -237,8 +237,9 @@ class GerenciadorIsolateIa {
         try {
           final metadados = metadadosAtual ?? const MetadadosModelos(
             nomeJogo: 'Kingdomino',
-            versaoModelo: '1.0.0',
-            dimensaoDetector: 648,
+            versaoModelo: '2.0.0',
+            dimensaoDetector: 564,
+            dimensaoMascaraDetector: 141,
             dimensaoClassificador: 160,
             mediasRgb: [0.485, 0.456, 0.406],
             desviosRgb: [0.229, 0.224, 0.225],
@@ -246,9 +247,9 @@ class GerenciadorIsolateIa {
             nomeTensorEntradaClassificador: 'imagem',
             tensoresSaidaDetector: ['dets', 'labels', 'masks'],
             tensoresSaidaClassificador: ['logits_terreno', 'logits_coroas'],
-            limiarConfiancaDetector: 0.5,
+            limiarConfiancaDetector: 0.35,
             indiceClasseTabuleiro: 0,
-            nomeClassePrincipal: 'reino_principal',
+            nomeClassePrincipal: 'tabuleiro',
             classesTerreno: [
               'castelo',
               'deserto',
@@ -260,8 +261,8 @@ class GerenciadorIsolateIa {
               'vazio'
             ],
             classesCoroas: [0, 1, 2, 3],
-            arquivoDetector: 'assets/modelos/detector_tabuleiro_rfdetr_fp16.onnx',
-            arquivoClassificador: 'assets/modelos/classificador_celulas_fp32.onnx',
+            arquivoDetector: 'assets/modelos/melhor_detector_d3_mobile_20q_int8.onnx',
+            arquivoClassificador: 'assets/modelos/melhor_classificador_fase1_fp32.onnx',
           );
 
           // ETAPA 1: Detector RF-DETR
@@ -293,7 +294,7 @@ class GerenciadorIsolateIa {
           final List<double> caixaNorm = resultadoDet.possuiDeteccao
               ? resultadoDet.caixasDetetadas.first
               : [0.5, 0.5, 0.8, 0.8];
-          final List<double> mascara162 = (resultadoDet.possuiDeteccao && resultadoDet.mascaras.isNotEmpty)
+          final List<double> mascaraOut = (resultadoDet.possuiDeteccao && resultadoDet.mascaras.isNotEmpty)
               ? resultadoDet.mascaras.first
               : [];
           final double confiancaDet = resultadoDet.possuiDeteccao
@@ -308,19 +309,23 @@ class GerenciadorIsolateIa {
             caminhoImgDetDebug = servicoGeometria.gerarImagemDebugDetector(
               matOriginal: matOriginal,
               caixaNormalizada: caixaNorm,
-              mascaraFlatten162: mascara162,
+              mascaraFlatten: mascaraOut,
+              dimensaoMascara: metadados.dimensaoMascaraDetector,
               confianca: confiancaDet,
               diretorioTemporario: diretorioTempIsolate ?? '',
             );
 
             double maskMin = 0.0;
             double maskMax = 0.0;
-            if (mascara162.isNotEmpty) {
-              maskMin = mascara162.reduce(math.min);
-              maskMax = mascara162.reduce(math.max);
+            if (mascaraOut.isNotEmpty) {
+              maskMin = mascaraOut.reduce(math.min);
+              maskMax = mascaraOut.reduce(math.max);
             }
 
-            // Cálculo das estatísticas do tensor de entrada do detector [1, 3, 648, 648]
+            final int dimDet = metadados.dimensaoDetector;
+            final int tamanhoCanalDet = dimDet * dimDet;
+
+            // Cálculo das estatísticas do tensor de entrada do detector [1, 3, dimDet, dimDet]
             double detMin = tensorDetInput[0];
             double detMax = tensorDetInput[0];
             double somaDet = 0.0;
@@ -339,13 +344,11 @@ class GerenciadorIsolateIa {
             final double varianciaDet = math.max(0.0, (somaSqDet / totalFloatsDet) - (mediaDet * mediaDet));
             final double desvioDet = math.sqrt(varianciaDet);
 
-            const int tamanhoCanalDet = 648 * 648;
-
             final double r0 = double.parse(tensorDetInput[0].toStringAsFixed(6));
             final double g0 = double.parse(tensorDetInput[tamanhoCanalDet].toStringAsFixed(6));
             final double b0 = double.parse(tensorDetInput[2 * tamanhoCanalDet].toStringAsFixed(6));
 
-            const int idxCentralDet = 324 * 648 + 324;
+            final int idxCentralDet = (dimDet ~/ 2) * dimDet + (dimDet ~/ 2);
             final double rC = double.parse(tensorDetInput[idxCentralDet].toStringAsFixed(6));
             final double gC = double.parse(tensorDetInput[tamanhoCanalDet + idxCentralDet].toStringAsFixed(6));
             final double bC = double.parse(tensorDetInput[2 * tamanhoCanalDet + idxCentralDet].toStringAsFixed(6));
@@ -353,7 +356,7 @@ class GerenciadorIsolateIa {
             final Map<String, dynamic> mapaDiagnosticoEtapa1 = {
               'dimensoes_imagem_original': [matOriginal.cols, matOriginal.rows],
               'tensor_entrada_detector': {
-                'shape': [1, 3, 648, 648],
+                'shape': [1, 3, dimDet, dimDet],
                 'min': double.parse(detMin.toStringAsFixed(6)),
                 'max': double.parse(detMax.toStringAsFixed(6)),
                 'media': double.parse(mediaDet.toStringAsFixed(6)),
@@ -368,14 +371,14 @@ class GerenciadorIsolateIa {
             jsonDiagEtapa1 = const JsonEncoder.withIndent('  ').convert(mapaDiagnosticoEtapa1);
 
             logsDetectorStr = '''
-DETECTOR RF-DETR (Modelo FP16 648x648)
+DETECTOR RF-DETR (Modelo FP16 ${metadados.dimensaoDetector}x${metadados.dimensaoDetector})
 Classe Alvo: ${metadados.nomeClassePrincipal} (Índice ${metadados.indiceClasseTabuleiro})
 Limiar de Confiança: ${metadados.limiarConfiancaDetector}
 
 Detecção Escolhida:
   - Confiança (após Sigmoid): ${(confiancaDet * 100).toStringAsFixed(2)}%
   - Caixa Delimitadora [cx, cy, w, h]: ${caixaNorm.map((v) => v.toStringAsFixed(4)).toList()}
-  - Máscara de Segmentação: ${mascara162.length} elementos (162x162)
+  - Máscara de Segmentação: ${mascaraOut.length} elementos (${metadados.dimensaoMascaraDetector}x${metadados.dimensaoMascaraDetector})
   - Amplitude do Tensor de Máscara: Min = ${maskMin.toStringAsFixed(3)}, Max = ${maskMax.toStringAsFixed(3)}
   - Tempo de Inferência: $tempoDetectorMs ms
 ''';
@@ -404,7 +407,8 @@ Detecção Escolhida:
           cronometroEtapa.start();
           final resHomografia = await servicoGeometria.extrairETransformarTabuleiro(
             matOriginal: matOriginal,
-            mascaraFlatten162: mascara162,
+            mascaraFlatten: mascaraOut,
+            dimensaoMascara: metadados.dimensaoMascaraDetector,
             caixaNormalizada: caixaNorm,
             diretorioTemporario: diretorioTempIsolate ?? '',
             modoDepuracao: mensagem.modoDepuracao,
@@ -511,6 +515,8 @@ Transformação Perspectiva (getPerspectiveTransform + warpPerspective):
             dimensaoClassificador: metadados.dimensaoClassificador,
             modoDepuracao: mensagem.modoDepuracao,
             diretorioTemporario: diretorioTempIsolate ?? '',
+            linhasMapeadas: resHomografia.linhas,
+            colunasMapeadas: resHomografia.colunas,
           );
           cronometroEtapa.stop();
           final int tempoFatiamentoMs = cronometroEtapa.elapsedMilliseconds;
@@ -756,7 +762,8 @@ Transformação Perspectiva (getPerspectiveTransform + warpPerspective):
       } else if (mensagem is ComandoExecutarDiagnostico) {
         final Stopwatch stopwatch = Stopwatch()..start();
         try {
-          await servicoOnnx.executarDetector(Float32List(1 * 3 * 648 * 648));
+          final int dimDetDiag = metadadosAtual?.dimensaoDetector ?? 564;
+          await servicoOnnx.executarDetector(Float32List(1 * 3 * dimDetDiag * dimDetDiag));
           await servicoOnnx.executarClassificadorLote(
             Float32List(25 * 3 * 160 * 160),
             25,

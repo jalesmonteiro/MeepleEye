@@ -259,80 +259,61 @@ class _TelaBancadaDepuracaoState extends ConsumerState<TelaBancadaDepuracao> {
     _exibirSnackbar('JSON da Etapa 1 copiado para a área de transferência!');
   }
 
-  Future<void> _salvarJsonEtapa1(String jsonTexto) async {
-    try {
-      Directory? dir = await getDownloadsDirectory();
-      dir ??= await getApplicationDocumentsDirectory();
+  Future<Directory> _obterDiretorioAcessivel() async {
+    if (Platform.isAndroid) {
+      final downloadDir = Directory('/storage/emulated/0/Download');
+      if (downloadDir.existsSync()) {
+        return downloadDir;
+      }
+      final docDir = Directory('/storage/emulated/0/Documents');
+      if (docDir.existsSync()) {
+        return docDir;
+      }
+      final extDir = await getExternalStorageDirectory();
+      if (extDir != null) {
+        return extDir;
+      }
+    }
+    Directory? dir = await getDownloadsDirectory();
+    dir ??= await getApplicationDocumentsDirectory();
+    return dir;
+  }
 
-      final String caminhoArquivo = '${dir.path}/diagnostico_etapa1_mobile.json';
+  Future<void> _salvarArquivoJson(String jsonTexto, String nomeArquivo, int etapa) async {
+    try {
+      final dir = await _obterDiretorioAcessivel();
+      final String caminhoArquivo = '${dir.path}/$nomeArquivo';
       final File file = File(caminhoArquivo);
       await file.writeAsString(jsonTexto);
 
-      _exibirSnackbar('JSON da Etapa 1 salvo com sucesso em:\n$caminhoArquivo');
+      _exibirSnackbar('JSON da Etapa $etapa salvo com sucesso em:\n$caminhoArquivo');
     } catch (e) {
-      _exibirSnackbar('Erro ao salvar JSON da Etapa 1: $e');
+      _exibirSnackbar('Erro ao salvar JSON da Etapa $etapa: $e');
     }
   }
+
+  Future<void> _salvarJsonEtapa1(String jsonTexto) => _salvarArquivoJson(jsonTexto, 'diagnostico_etapa1_mobile.json', 1);
 
   void _copiarJsonEtapa2(String jsonTexto) {
     Clipboard.setData(ClipboardData(text: jsonTexto));
     _exibirSnackbar('JSON da Etapa 2 copiado para a área de transferência!');
   }
 
-  Future<void> _salvarJsonEtapa2(String jsonTexto) async {
-    try {
-      Directory? dir = await getDownloadsDirectory();
-      dir ??= await getApplicationDocumentsDirectory();
-
-      final String caminhoArquivo = '${dir.path}/diagnostico_etapa2_mobile.json';
-      final File file = File(caminhoArquivo);
-      await file.writeAsString(jsonTexto);
-
-      _exibirSnackbar('JSON da Etapa 2 salvo com sucesso em:\n$caminhoArquivo');
-    } catch (e) {
-      _exibirSnackbar('Erro ao salvar JSON da Etapa 2: $e');
-    }
-  }
+  Future<void> _salvarJsonEtapa2(String jsonTexto) => _salvarArquivoJson(jsonTexto, 'diagnostico_etapa2_mobile.json', 2);
 
   void _copiarJsonEtapa3(String jsonTexto) {
     Clipboard.setData(ClipboardData(text: jsonTexto));
     _exibirSnackbar('JSON da Etapa 3 copiado para a área de transferência!');
   }
 
-  Future<void> _salvarJsonEtapa3(String jsonTexto) async {
-    try {
-      Directory? dir = await getDownloadsDirectory();
-      dir ??= await getApplicationDocumentsDirectory();
-
-      final String caminhoArquivo = '${dir.path}/diagnostico_etapa3_mobile.json';
-      final File file = File(caminhoArquivo);
-      await file.writeAsString(jsonTexto);
-
-      _exibirSnackbar('JSON da Etapa 3 salvo com sucesso em:\n$caminhoArquivo');
-    } catch (e) {
-      _exibirSnackbar('Erro ao salvar JSON da Etapa 3: $e');
-    }
-  }
+  Future<void> _salvarJsonEtapa3(String jsonTexto) => _salvarArquivoJson(jsonTexto, 'diagnostico_etapa3_mobile.json', 3);
 
   void _copiarJsonEtapa4(String jsonTexto) {
     Clipboard.setData(ClipboardData(text: jsonTexto));
     _exibirSnackbar('JSON da Etapa 4 copiado para a área de transferência!');
   }
 
-  Future<void> _salvarJsonEtapa4(String jsonTexto) async {
-    try {
-      Directory? dir = await getDownloadsDirectory();
-      dir ??= await getApplicationDocumentsDirectory();
-
-      final String caminhoArquivo = '${dir.path}/diagnostico_etapa4_mobile.json';
-      final File file = File(caminhoArquivo);
-      await file.writeAsString(jsonTexto);
-
-      _exibirSnackbar('JSON da Etapa 4 salvo com sucesso em:\n$caminhoArquivo');
-    } catch (e) {
-      _exibirSnackbar('Erro ao salvar JSON da Etapa 4: $e');
-    }
-  }
+  Future<void> _salvarJsonEtapa4(String jsonTexto) => _salvarArquivoJson(jsonTexto, 'diagnostico_etapa4_mobile.json', 4);
 
   void _copiarTexto(String texto) {
     Clipboard.setData(ClipboardData(text: texto));
@@ -872,10 +853,10 @@ class _TelaBancadaDepuracaoState extends ConsumerState<TelaBancadaDepuracao> {
               ),
               const SizedBox(height: 14),
 
-              // Etapa 1: Detector RF-DETR
+              // Etapa 1: Detector RF-DETR-Seg
               _buildCardEtapa(
                 numero: '1',
-                titulo: 'Detector RF-DETR (648x648)',
+                titulo: 'Detector RF-DETR-Seg (564x564 INT8)',
                 descricao: 'Detecção de caixa delimitadora e máscara do reino principal',
                 status: _statusEtapa1,
                 erro: _erroEtapa1,
