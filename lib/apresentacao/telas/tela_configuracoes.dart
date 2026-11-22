@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +11,22 @@ import 'tela_depuracao_pipeline.dart';
 /// Tela 4 — Configurações do Usuário e Diagnóstico Técnico Oculto com Depuração Passo a Passo.
 class TelaConfiguracoes extends ConsumerWidget {
   const TelaConfiguracoes({super.key});
+
+  void _copiarTelemetriaSessao(BuildContext context, WidgetRef ref) {
+    final notificador = ref.read(provedorMotorIa.notifier);
+    final jsonString = notificador.gerarRelatorioTelemetriaSessaoJson();
+    
+    if (jsonString != '{}') {
+      Clipboard.setData(ClipboardData(text: jsonString));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Relatório de telemetria copiado para a área de transferência!'),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+    }
+  }
 
   void _exibirBottomSheetDiagnostico(
     BuildContext context,
@@ -307,6 +324,39 @@ class TelaConfiguracoes extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(height: 16),
+                            
+                            // Módulo de Telemetria de Sessão
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Execuções registradas na sessão: ${estadoIa.historicoExecucoesSessao.length}',
+                                    style: tema.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      color: esquemaCores.primary,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: estadoIa.historicoExecucoesSessao.isNotEmpty 
+                                      ? () => ref.read(provedorMotorIa.notifier).limparHistoricoSessao()
+                                      : null,
+                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  tooltip: 'Limpar Histórico',
+                                ),
+                              ],
+                            ),
+                            SizedBox(
+                              width: double.infinity,
+                              child: FilledButton.icon(
+                                onPressed: estadoIa.historicoExecucoesSessao.isNotEmpty
+                                    ? () => _copiarTelemetriaSessao(context, ref)
+                                    : null,
+                                icon: const Icon(Icons.copy_all_rounded),
+                                label: const Text('Copiar Tempos da Sessão (JSON)'),
+                              ),
+                            ),
+                            const SizedBox(height: 24),
                           ],
                           if (estadoIa.metadados != null) ...[
                             Text(
