@@ -319,6 +319,58 @@ class _TelaBancadaDepuracaoState extends ConsumerState<TelaBancadaDepuracao> {
     _exibirSnackbar('Logs copiados para a área de transferência!');
   }
 
+  Future<void> _salvarLogCompleto() async {
+    final sb = StringBuffer();
+    sb.writeln('=== LOG COMPLETO DE AUDITORIA PIPELINE ===');
+    sb.writeln('Data: ${DateTime.now().toIso8601String()}');
+    sb.writeln();
+    
+    final l1 = _logsDetector ?? _auditoria?.logsDetector;
+    if (l1 != null && l1.isNotEmpty) {
+      sb.writeln('--- ETAPA 1: DETECTOR ---');
+      sb.writeln(l1);
+      sb.writeln();
+    }
+    
+    final l2 = _logsGeometria ?? _auditoria?.logsGeometria;
+    if (l2 != null && l2.isNotEmpty) {
+      sb.writeln('--- ETAPA 2: CANTOS E HOMOGRAFIA ---');
+      sb.writeln(l2);
+      sb.writeln();
+    }
+    
+    final l3 = _logsFatiamento ?? _auditoria?.logsFatiamento;
+    if (l3 != null && l3.isNotEmpty) {
+      sb.writeln('--- ETAPA 3: GRADE E RECORTES ---');
+      sb.writeln(l3);
+      sb.writeln();
+    }
+    
+    final l4 = _logsClassificador ?? _auditoria?.logsClassificador;
+    if (l4 != null && l4.isNotEmpty) {
+      sb.writeln('--- ETAPA 4: CLASSIFICADOR E PLACAR FINAL ---');
+      sb.writeln(l4);
+      sb.writeln();
+    }
+
+    if (sb.length < 150) {
+      _exibirSnackbar('Não há logs para salvar ainda.');
+      return;
+    }
+
+    try {
+      final dir = await _obterDiretorioAcessivel();
+      final int ts = DateTime.now().millisecondsSinceEpoch;
+      final String caminhoArquivo = '${dir.path}/log_completo_pipeline_$ts.txt';
+      final File file = File(caminhoArquivo);
+      await file.writeAsString(sb.toString());
+
+      _exibirSnackbar('Log completo salvo com sucesso em:\n$caminhoArquivo');
+    } catch (e) {
+      _exibirSnackbar('Erro ao salvar Log completo: $e');
+    }
+  }
+
   void _exibirBottomSheetEdicaoCelula(CelulaTabuleiro celula) {
     TipoTerreno terrenoSelecionado = celula.terreno;
     int coroasSelecionadas = celula.quantidadeCoroas;
@@ -843,12 +895,29 @@ class _TelaBancadaDepuracaoState extends ConsumerState<TelaBancadaDepuracao> {
               ),
               const SizedBox(height: 24),
 
-              Text(
-                'Linha do Tempo das 4 Etapas',
-                style: tema.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: esquemaCores.primary,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Linha do Tempo das 4 Etapas',
+                      style: tema.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: esquemaCores.primary,
+                      ),
+                    ),
+                  ),
+                  if (_auditoria != null || _statusEtapa1 == StatusEtapa.concluido)
+                    OutlinedButton.icon(
+                      onPressed: _salvarLogCompleto,
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: const Text('Baixar Log Completo', style: TextStyle(fontSize: 12)),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 14),
 
