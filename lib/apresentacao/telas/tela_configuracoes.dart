@@ -1,12 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 import '../../nucleo/provedores/provedor_configuracoes.dart';
 import '../../nucleo/provedores/provedor_motor_ia.dart';
-import '../../nucleo/provedores/provedor_partida.dart';
-import '../widgets/modal_processamento.dart';
-import 'tela_depuracao_pipeline.dart';
 
 /// Tela 4 — Configurações do Usuário e Diagnóstico Técnico Oculto com Depuração Passo a Passo.
 class TelaConfiguracoes extends ConsumerWidget {
@@ -109,44 +105,6 @@ class TelaConfiguracoes extends ConsumerWidget {
         );
       },
     );
-  }
-
-  Future<void> _iniciarDepuracaoPassoAPasso(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final ImagePicker picker = ImagePicker();
-    final XFile? foto = await picker.pickImage(source: ImageSource.gallery);
-    if (foto == null) return;
-
-    if (context.mounted) {
-      ModalProcessamento.exibir(context, mensagem: 'Gerando artefatos de depuração...');
-    }
-
-    final notificadorPartida = ref.read(provedorPartida.notifier);
-    final auditoria = await notificadorPartida.processarFotoTabuleiroParaDepuracao(foto.path);
-
-    if (context.mounted) {
-      ModalProcessamento.fechar(context);
-
-      if (auditoria != null) {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => TelaDepuracaoPipeline(auditoria: auditoria),
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Falha ao gerar auditoria técnica do pipeline.'),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-        );
-      }
-    }
   }
 
   @override
@@ -280,25 +238,6 @@ class TelaConfiguracoes extends ConsumerWidget {
                                   ),
                                 ),
                               ],
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Botão de Ação: Depurar Foto Passo a Passo
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: () => _iniciarDepuracaoPassoAPasso(context, ref),
-                              icon: const Icon(Icons.bug_report_rounded),
-                              label: const Text('Depurar Foto Passo a Passo'),
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                backgroundColor: esquemaCores.tertiary,
-                                foregroundColor: esquemaCores.onTertiary,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
                             ),
                           ),
                           const SizedBox(height: 16),

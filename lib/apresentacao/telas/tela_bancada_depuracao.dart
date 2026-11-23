@@ -10,7 +10,6 @@ import '../../dominio/entidades/tipo_terreno.dart';
 import '../../nucleo/isolates/mensagens_isolate.dart';
 import '../../nucleo/provedores/provedor_partida.dart';
 import '../widgets/grade_auditoria_tabuleiro.dart';
-import 'tela_resultado_pontuacao.dart';
 
 enum StatusEtapa {
   aguardando,
@@ -1329,29 +1328,6 @@ class _TelaBancadaDepuracaoState extends ConsumerState<TelaBancadaDepuracao> {
                             ],
                           ),
                         ],
-                        const SizedBox(height: 18),
-
-                        // Botão para abrir a Tela Oficial de Resultado
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (context) => const TelaResultadoPontuacao(),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.preview_rounded),
-                            label: const Text('Abrir Tela Oficial de Resultado'),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                          ),
-                        ),
                       ]
                     : const [],
                 logsTexto: _logsClassificador ?? audit?.logsClassificador,

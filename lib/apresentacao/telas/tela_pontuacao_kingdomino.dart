@@ -341,12 +341,14 @@ class _TelaPontuacaoKingdominoState
                 padding:
                 const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     // Checkboxes
                     Expanded(
                       flex: 3,
                       child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           _buildCheckbox(
                             titulo: 'Bônus Reino Completo\n(+5 pts)',
@@ -385,47 +387,17 @@ class _TelaPontuacaoKingdominoState
                 padding:
                 const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    // Help button
-                    _BotaoImagem(
-                      imageInativo: 'assets/btn/btn_help_inactive.webp',
-                      imageAtivo: 'assets/btn/btn_help_active.webp',
-                      width: 50,
-                      onTap: () {
-                        // TODO: show help
-                      },
-                    ),
-
-                    // Camera action / "TIRAR OUTRA FOTO"
-                    Expanded(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _BotaoImagem(
-                            imageInativo: 'assets/btn/btn_photo_inactive.webp',
-                            imageAtivo: 'assets/btn/btn_photo_active.webp',
-                            width: 80,
-                            onTap: _capturarDaCamera,
-                          ),
-                          if (processado) ...[
-                            const SizedBox(height: 4),
-                            _buildWoodenButton(
-                              texto: 'TIRAR OUTRA FOTO',
-                              onTap: () => ref
-                                  .read(provedorPartida.notifier)
-                                  .limparResultado(),
-                            ),
-                          ],
-                        ],
+                    // Camera action
+                    Center(
+                      child: _BotaoImagem(
+                        imageInativo: 'assets/btn/btn_photo_inactive.webp',
+                        imageAtivo: 'assets/btn/btn_photo_active.webp',
+                        width: 100, // Aumentado de 80 para 100
+                        onTap: _capturarDaCamera,
                       ),
-                    ),
-
-                    // Voltar
-                    _buildWoodenButton(
-                      texto: 'VOLTAR',
-                      onTap: () => Navigator.of(context).pop(),
                     ),
                   ],
                 ),
@@ -607,39 +579,6 @@ class _TelaPontuacaoKingdominoState
     );
   }
 
-  Widget _buildWoodenButton({
-    required String texto,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          image: const DecorationImage(
-            image: AssetImage('assets/ui/list_item_default_bg.webp'),
-            fit: BoxFit.fill,
-          ),
-          borderRadius: BorderRadius.circular(8),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black54,
-              offset: Offset(0, 2),
-              blurRadius: 2,
-            ),
-          ],
-        ),
-        child: Text(
-          texto,
-          style: const TextStyle(
-            fontFamily: 'LilitaOne',
-            color: Color(0xFFFFF0D4),
-            fontSize: 14,
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _BotaoImagem extends StatefulWidget {
