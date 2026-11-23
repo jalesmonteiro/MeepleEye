@@ -30,15 +30,19 @@ class EstadoPartida {
     bool? processando,
     String? statusProcessamento,
     ResultadoPontuacao? ultimoResultado,
+    bool limparUltimoResultado = false,
     String? erro,
+    bool limparErro = false,
   }) {
     return EstadoPartida(
       usaHarmonia: usaHarmonia ?? this.usaHarmonia,
       usaReinoDoMeio: usaReinoDoMeio ?? this.usaReinoDoMeio,
       processando: processando ?? this.processando,
       statusProcessamento: statusProcessamento ?? this.statusProcessamento,
-      ultimoResultado: ultimoResultado ?? this.ultimoResultado,
-      erro: erro ?? this.erro,
+      ultimoResultado: limparUltimoResultado
+          ? null
+          : (ultimoResultado ?? this.ultimoResultado),
+      erro: limparErro ? null : (erro ?? this.erro),
     );
   }
 }
@@ -70,6 +74,15 @@ class NotificadorPartida extends StateNotifier<EstadoPartida> {
       );
       state = state.copiarCom(ultimoResultado: novoRes);
     }
+  }
+
+  void limparResultado() {
+    state = state.copiarCom(
+      processando: false,
+      limparUltimoResultado: true,
+      limparErro: true,
+      statusProcessamento: '',
+    );
   }
 
   Future<bool> processarFotoTabuleiro(String caminhoImagem) async {

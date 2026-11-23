@@ -200,6 +200,15 @@ class TelaConfiguracoes extends ConsumerWidget {
                 'Exibe a moldura na câmera orientando o alinhamento do reino',
               ),
             ),
+            const Divider(),
+            SwitchListTile(
+              value: config.usarBancadaDepuracao,
+              onChanged: notificadorConfig.alternarUsarBancadaDepuracao,
+              title: const Text('Modo Desenvolvedor (Bancada de Depuração)'),
+              subtitle: const Text(
+                'Ao selecionar o jogo, abre a bancada de testes. Se desativado, abre a captura por câmera.',
+              ),
+            ),
             const SizedBox(height: 24),
 
             // Seção Diagnóstico Técnico Recolhida / Discreta

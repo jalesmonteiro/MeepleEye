@@ -329,6 +329,7 @@ class TelaResultadoPontuacao extends ConsumerWidget {
                           // Sobreposição auditável da grade e coroas com callback de toque
                           GradeAuditoriaTabuleiro(
                             grade5x5: resultado.grade5x5,
+                            regioes: resultado.regioes,
                             aoTocarCelula: (l, c) {
                               final celula = resultado.grade5x5[l][c];
                               _exibirBottomSheetEdicaoCelula(context, ref, celula);

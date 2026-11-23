@@ -1175,6 +1175,7 @@ class _TelaBancadaDepuracaoState extends ConsumerState<TelaBancadaDepuracao> {
                                       Container(color: esquemaCores.surfaceContainerHighest),
                                     GradeAuditoriaTabuleiro(
                                       grade5x5: resFinal.grade5x5,
+                                      regioes: resFinal.regioes,
                                       aoTocarCelula: (l, c) {
                                         final cel = resFinal.grade5x5[l][c];
                                         _exibirBottomSheetEdicaoCelula(cel);
