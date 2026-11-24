@@ -22,6 +22,7 @@ class _TelaPontuacaoKingdominoState
     extends ConsumerState<TelaPontuacaoKingdomino> {
   CameraController? _controladorCamera;
   bool _cameraInicializada = false;
+  String? _caminhoFotoCapturada;
   final ImagePicker _selecionadorImagem = ImagePicker();
 
   @override
@@ -60,6 +61,9 @@ class _TelaPontuacaoKingdominoState
   Future<void> _capturarDaCamera() async {
     final resultado = ref.read(provedorPartida).ultimoResultado;
     if (resultado != null) {
+      setState(() {
+        _caminhoFotoCapturada = null;
+      });
       ref.read(provedorPartida.notifier).limparResultado();
       return;
     }
@@ -67,8 +71,18 @@ class _TelaPontuacaoKingdominoState
     if (_controladorCamera != null && _controladorCamera!.value.isInitialized) {
       try {
         final XFile foto = await _controladorCamera!.takePicture();
+        if (mounted) {
+          setState(() {
+            _caminhoFotoCapturada = foto.path;
+          });
+        }
         await _processarImagem(foto.path);
       } catch (e) {
+        if (mounted) {
+          setState(() {
+            _caminhoFotoCapturada = null;
+          });
+        }
         _exibirSnackbarErro('Erro ao capturar foto: $e');
       }
     } else {
@@ -77,9 +91,19 @@ class _TelaPontuacaoKingdominoState
           source: ImageSource.gallery,
         );
         if (imagem != null) {
+          if (mounted) {
+            setState(() {
+              _caminhoFotoCapturada = imagem.path;
+            });
+          }
           await _processarImagem(imagem.path);
         }
       } catch (e) {
+        if (mounted) {
+          setState(() {
+            _caminhoFotoCapturada = null;
+          });
+        }
         _exibirSnackbarErro('Erro ao selecionar foto: $e');
       }
     }
@@ -95,6 +119,9 @@ class _TelaPontuacaoKingdominoState
       ModalProcessamento.fechar(context);
 
       if (!sucesso) {
+        setState(() {
+          _caminhoFotoCapturada = null;
+        });
         final erro = ref.read(provedorPartida).erro;
         _exibirSnackbarErro(erro ?? 'Falha ao processar tabuleiro.');
       }
@@ -328,7 +355,13 @@ class _TelaPontuacaoKingdominoState
                           borderRadius: BorderRadius.circular(4),
                           child: processado
                               ? _buildBoardView(resultado)
-                              : _buildCameraView(),
+                              : (_caminhoFotoCapturada != null &&
+                                      File(_caminhoFotoCapturada!).existsSync()
+                                  ? Image.file(
+                                      File(_caminhoFotoCapturada!),
+                                      fit: BoxFit.cover,
+                                    )
+                                  : _buildCameraView()),
                         ),
                       ),
                     ),
