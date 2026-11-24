@@ -970,11 +970,13 @@ class ServicoGeometria {
     );
 
     // Usa a preliminar 980x980 para estimar N linhas e N colunas
-    final int dimensaoGrade = _estimarDimensaoGrade(matRetificadaPreliminar);
+    final (linhasGrade, colunasGrade) = _estimarDimensaoGrade(matRetificadaPreliminar);
+    matRetificadaPreliminar.dispose();
+    matHomografiaPreliminar.dispose();
 
-    // Agora aplica a Homografia Final baseada na dimensão detectada (ex: 1000x1000 para 5x5)
-    final double largFinal = dimensaoGrade * 200.0;
-    final double altFinal = dimensaoGrade * 200.0;
+    // Agora aplica a Homografia Final baseada na dimensão detectada
+    final double largFinal = colunasGrade * 200.0;
+    final double altFinal = linhasGrade * 200.0;
 
     final List<cv.Point2f> dstPointsFinal = [
       cv.Point2f(0, 0),
@@ -991,6 +993,11 @@ class ServicoGeometria {
       (largFinal.toInt(), altFinal.toInt()),
     );
 
+    srcMat.dispose();
+    dstMat.dispose();
+    dstMatFinal.dispose();
+    matHomografiaFinal.dispose();
+
     final int tsRet = DateTime.now().millisecondsSinceEpoch;
     final String caminhoTemp = '$diretorioTemporario/tabuleiro_retificado_$tsRet.jpg';
     cv.imwrite(caminhoTemp, matRetificada);
@@ -1002,67 +1009,318 @@ class ServicoGeometria {
       vertices: vertices,
       metodoUsado: metodoUsado,
       quantidadePontosContorno: qtdPontosContorno,
-      linhas: dimensaoGrade,
-      colunas: dimensaoGrade,
+      linhas: linhasGrade,
+      colunas: colunasGrade,
     );
   }
 
-  int _estimarDimensaoGrade(cv.Mat matRetificadaPreliminar) {
-    final int largRet = matRetificadaPreliminar.cols;
-    final int altRet = matRetificadaPreliminar.rows;
+  Float64List _calcularPerfilVincos(
+    cv.Mat imagemRetificada, {
+    required bool eixoVertical,
+  }) {
+    final int rows = imagemRetificada.rows;
+    final int cols = imagemRetificada.cols;
 
-    final cinza = cv.cvtColor(matRetificadaPreliminar, cv.COLOR_BGR2GRAY);
-    final sobelX = cv.sobel(cinza, cv.MatType.CV_32FC1.value, 1, 0);
-    final sobelY = cv.sobel(cinza, cv.MatType.CV_32FC1.value, 0, 1);
-    final grad32f = cv.magnitude(sobelX, sobelY);
+    final cinza = cv.cvtColor(imagemRetificada, cv.COLOR_BGR2GRAY);
+    final lab = cv.cvtColor(imagemRetificada, cv.COLOR_BGR2Lab);
 
-    final kernel15 = cv.getStructuringElement(cv.MORPH_RECT, (15, 15));
-    final blackhatMat = cv.morphologyEx(cinza, cv.MORPH_BLACKHAT, kernel15);
-    final blackhat32f = blackhatMat.convertTo(cv.MatType.CV_32FC1);
+    final canais = cv.split(lab);
+    final canalL = canais[0].clone();
+    canais.dispose();
+    lab.dispose();
 
-    final grad64 = grad32f.convertTo(cv.MatType.CV_64FC1);
-    final bh64 = blackhat32f.convertTo(cv.MatType.CV_64FC1);
+    final cinzaSuav = cv.gaussianBlur(cinza, (3, 3), 0);
+    final lSuav = cv.gaussianBlur(canalL, (3, 3), 0);
+    cinza.dispose();
+    canalL.dispose();
 
-    double maxGrad = 0.0;
-    double maxBh = 0.0;
-    for (int r = 0; r < altRet; r++) {
-      for (int c = 0; c < largRet; c++) {
-        final vg = grad64.at<double>(r, c);
-        final vb = bh64.at<double>(r, c);
-        if (vg > maxGrad) maxGrad = vg;
-        if (vb > maxBh) maxBh = vb;
-      }
-    }
-    if (maxGrad == 0) maxGrad = 1.0;
-    if (maxBh == 0) maxBh = 1.0;
+    cv.Mat sobelCinza;
+    cv.Mat sobelL;
+    cv.Mat kernel;
 
-    final Float64List perfilX = Float64List(largRet);
-    final Float64List perfilY = Float64List(altRet);
-
-    for (int r = 0; r < altRet; r++) {
-      for (int c = 0; c < largRet; c++) {
-        final double eg = grad64.at<double>(r, c) / maxGrad;
-        final double eb = bh64.at<double>(r, c) / maxBh;
-        final double energia = 0.6 * eg + 0.4 * eb;
-
-        perfilX[c] += energia;
-        perfilY[r] += energia;
-      }
+    if (eixoVertical) {
+      sobelCinza = cv.sobel(cinzaSuav, cv.MatType.CV_32FC1.value, 0, 1, ksize: 3);
+      sobelL = cv.sobel(lSuav, cv.MatType.CV_32FC1.value, 0, 1, ksize: 3);
+      kernel = cv.getStructuringElement(cv.MORPH_RECT, (1, 5));
+    } else {
+      sobelCinza = cv.sobel(cinzaSuav, cv.MatType.CV_32FC1.value, 1, 0, ksize: 3);
+      sobelL = cv.sobel(lSuav, cv.MatType.CV_32FC1.value, 1, 0, ksize: 3);
+      kernel = cv.getStructuringElement(cv.MORPH_RECT, (5, 1));
     }
 
-    int dimensaoGrade = 5;
-    try {
-      final double score5 = _calcularScoreGradeComPerfis(perfilX, perfilY, 5, largRet, altRet);
-      final double score6 = _calcularScoreGradeComPerfis(perfilX, perfilY, 6, largRet, altRet);
-      final double score7 = _calcularScoreGradeComPerfis(perfilX, perfilY, 7, largRet, altRet);
+    final bhCinzaMat = cv.morphologyEx(cinzaSuav, cv.MORPH_BLACKHAT, kernel);
+    final bhLMat = cv.morphologyEx(lSuav, cv.MORPH_BLACKHAT, kernel);
 
-      if (score6 > score5 * 1.25 && score6 > score7) {
-        dimensaoGrade = 6;
-      } else if (score7 > score5 * 1.35 && score7 > score6) {
-        dimensaoGrade = 7;
+    final bhCinza = bhCinzaMat.convertTo(cv.MatType.CV_32FC1);
+    final bhL = bhLMat.convertTo(cv.MatType.CV_32FC1);
+
+    cinzaSuav.dispose();
+    lSuav.dispose();
+    kernel.dispose();
+    bhCinzaMat.dispose();
+    bhLMat.dispose();
+
+    final scCont = sobelCinza.isContinuous ? sobelCinza : sobelCinza.clone();
+    final slCont = sobelL.isContinuous ? sobelL : sobelL.clone();
+    final bhcCont = bhCinza.isContinuous ? bhCinza : bhCinza.clone();
+    final bhlCont = bhL.isContinuous ? bhL : bhL.clone();
+
+    final int totalPixels = rows * cols;
+    final Float32List dataSobelCinza = scCont.data.buffer.asFloat32List(scCont.data.offsetInBytes, totalPixels);
+    final Float32List dataSobelL = slCont.data.buffer.asFloat32List(slCont.data.offsetInBytes, totalPixels);
+    final Float32List dataBhCinza = bhcCont.data.buffer.asFloat32List(bhcCont.data.offsetInBytes, totalPixels);
+    final Float32List dataBhL = bhlCont.data.buffer.asFloat32List(bhlCont.data.offsetInBytes, totalPixels);
+
+    final Float32List sinalA = Float32List(totalPixels);
+    final Float32List sinalB = Float32List(totalPixels);
+
+    for (int i = 0; i < totalPixels; i++) {
+      sinalA[i] = 0.5 * dataSobelCinza[i].abs() + 0.5 * dataSobelL[i].abs();
+      sinalB[i] = 0.5 * dataBhCinza[i].abs() + 0.5 * dataBhL[i].abs();
+    }
+
+    sobelCinza.dispose();
+    sobelL.dispose();
+    bhCinza.dispose();
+    bhL.dispose();
+    if (scCont != sobelCinza) scCont.dispose();
+    if (slCont != sobelL) slCont.dispose();
+    if (bhcCont != bhCinza) bhcCont.dispose();
+    if (bhlCont != bhL) bhlCont.dispose();
+
+    final double escalaA = _percentil95(sinalA) + 1e-6;
+    final double escalaB = _percentil95(sinalB) + 1e-6;
+
+    final Float32List mapa2d = Float32List(totalPixels);
+    for (int i = 0; i < totalPixels; i++) {
+      mapa2d[i] = 0.55 * (sinalA[i] / escalaA) + 0.45 * (sinalB[i] / escalaB);
+    }
+
+    final int larguraTransversal = eixoVertical ? cols : rows;
+    final int comprimentoEixo = eixoVertical ? rows : cols;
+
+    final int numFatias = math.min(20, math.max(4, larguraTransversal ~/ 20));
+    final List<int> fatias = List.generate(
+      numFatias + 1,
+      (k) => (k * larguraTransversal / numFatias).round(),
+    );
+
+    final List<List<double>> mediasFatias = List.generate(
+      comprimentoEixo,
+      (_) => List.filled(numFatias, 0.0),
+    );
+
+    for (int pos = 0; pos < comprimentoEixo; pos++) {
+      for (int idx = 0; idx < numFatias; idx++) {
+        final int tStart = fatias[idx];
+        final int tEnd = fatias[idx + 1];
+        double soma = 0.0;
+        int qtd = 0;
+        for (int t = tStart; t < tEnd; t++) {
+          final int pixelIdx = eixoVertical ? (pos * cols + t) : (t * cols + pos);
+          soma += mapa2d[pixelIdx];
+          qtd++;
+        }
+        mediasFatias[pos][idx] = qtd > 0 ? (soma / qtd) : 0.0;
       }
-    } catch (_) {}
-    return dimensaoGrade;
+    }
+
+    final List<double> todasMedias = [];
+    for (int pos = 0; pos < comprimentoEixo; pos++) {
+      todasMedias.addAll(mediasFatias[pos]);
+    }
+    todasMedias.sort();
+    final double medianaLocal = _calcularMediana(todasMedias);
+
+    final Float64List perfilBruto = Float64List(comprimentoEixo);
+    for (int pos = 0; pos < comprimentoEixo; pos++) {
+      final List<double> fatiasPos = List<double>.from(mediasFatias[pos]);
+
+      int acimaMediana = 0;
+      for (final v in fatiasPos) {
+        if (v > medianaLocal) {
+          acimaMediana++;
+        }
+      }
+      final double taxaContinuidade = acimaMediana / numFatias;
+
+      fatiasPos.sort();
+      final int corteApara = math.max(1, (numFatias * 0.15).floor());
+      double mediaAparada;
+
+      if (numFatias - 2 * corteApara >= 1) {
+        double somaAparada = 0.0;
+        int qtdAparada = 0;
+        for (int i = corteApara; i < numFatias - corteApara; i++) {
+          somaAparada += fatiasPos[i];
+          qtdAparada++;
+        }
+        mediaAparada = somaAparada / qtdAparada;
+      } else {
+        double somaTudo = 0.0;
+        for (final v in fatiasPos) {
+          somaTudo += v;
+        }
+        mediaAparada = somaTudo / numFatias;
+      }
+
+      perfilBruto[pos] = mediaAparada * taxaContinuidade;
+    }
+
+    final Float64List perfil = Float64List(comprimentoEixo);
+    const int tamanhoKernel1D = 41;
+    const int raioKernel = 20;
+    const double sigma1D = 6.5;
+
+    final Float64List kernel1D = Float64List(tamanhoKernel1D);
+    double somaKernel = 0.0;
+    for (int i = -raioKernel; i <= raioKernel; i++) {
+      final double val = math.exp(-(i * i) / (2.0 * sigma1D * sigma1D));
+      kernel1D[i + raioKernel] = val;
+      somaKernel += val;
+    }
+    for (int i = 0; i < tamanhoKernel1D; i++) {
+      kernel1D[i] /= somaKernel;
+    }
+
+    for (int pos = 0; pos < comprimentoEixo; pos++) {
+      double tendenciaPos = 0.0;
+      for (int i = -raioKernel; i <= raioKernel; i++) {
+        final int idxClamped = (pos + i).clamp(0, comprimentoEixo - 1);
+        tendenciaPos += perfilBruto[idxClamped] * kernel1D[i + raioKernel];
+      }
+      perfil[pos] = math.max(0.0, perfilBruto[pos] - tendenciaPos);
+    }
+
+    return perfil;
+  }
+
+  double _percentil95(Float32List sinal) {
+    final int total = sinal.length;
+    if (total == 0) return 1.0;
+    final List<double> amostras = [];
+    for (int i = 0; i < total; i += 4) {
+      amostras.add(sinal[i].toDouble());
+    }
+    if (amostras.isEmpty) return 1.0;
+    amostras.sort();
+    final int idx = (amostras.length * 0.95).floor().clamp(0, amostras.length - 1);
+    return amostras[idx];
+  }
+
+  double _calcularMediana(List<double> lista) {
+    if (lista.isEmpty) return 0.0;
+    final int n = lista.length;
+    if (n % 2 == 1) {
+      return lista[n ~/ 2];
+    } else {
+      return (lista[n ~/ 2 - 1] + lista[n ~/ 2]) / 2.0;
+    }
+  }
+
+  (int, int) _estimarDimensaoGrade(cv.Mat matRetificadaPreliminar) {
+    final perfilY = _calcularPerfilVincos(matRetificadaPreliminar, eixoVertical: true);
+    final perfilX = _calcularPerfilVincos(matRetificadaPreliminar, eixoVertical: false);
+
+    Map<int, double> pontuarCandidatos(Float64List perfil, int tamanhoEixo) {
+      final int janelaPico = math.max(3, (tamanhoEixo * 0.030).floor());
+      final int janelaVale = math.max(3, (tamanhoEixo * 0.025).floor());
+
+      final Map<int, double> pontuacoes = {};
+
+      for (final n in [5, 6, 7]) {
+        final double passo = tamanhoEixo / n;
+        final List<double> proeminencias = [];
+
+        for (int k = 1; k < n; k++) {
+          final int posPico = (k * passo).round();
+          final int picoStart = (posPico - janelaPico).clamp(0, tamanhoEixo - 1);
+          final int picoEnd = (posPico + janelaPico).clamp(0, tamanhoEixo - 1);
+
+          double maxPico = -1.0;
+          for (int idx = picoStart; idx <= picoEnd; idx++) {
+            if (perfil[idx] > maxPico) {
+              maxPico = perfil[idx];
+            }
+          }
+          if (maxPico < 0) maxPico = 0.0;
+
+          final int posValeEsq = ((k - 0.5) * passo).round();
+          final int vEsqStart = (posValeEsq - janelaVale).clamp(0, tamanhoEixo - 1);
+          final int vEsqEnd = (posValeEsq + janelaVale).clamp(0, tamanhoEixo - 1);
+
+          double somaVEsq = 0.0;
+          int qtdVEsq = 0;
+          for (int idx = vEsqStart; idx <= vEsqEnd; idx++) {
+            somaVEsq += perfil[idx];
+            qtdVEsq++;
+          }
+          final double meanVEsq = qtdVEsq > 0 ? (somaVEsq / qtdVEsq) : 0.0;
+
+          final int posValeDir = ((k + 0.5) * passo).round();
+          final int vDirStart = (posValeDir - janelaVale).clamp(0, tamanhoEixo - 1);
+          final int vDirEnd = (posValeDir + janelaVale).clamp(0, tamanhoEixo - 1);
+
+          double somaVDir = 0.0;
+          int qtdVDir = 0;
+          for (int idx = vDirStart; idx <= vDirEnd; idx++) {
+            somaVDir += perfil[idx];
+            qtdVDir++;
+          }
+          final double meanVDir = qtdVDir > 0 ? (somaVDir / qtdVDir) : 0.0;
+
+          final double proeminencia = math.max(0.0, maxPico - 0.5 * (meanVEsq + meanVDir));
+          proeminencias.add(proeminencia);
+        }
+
+        proeminencias.sort();
+        pontuacoes[n] = _calcularMediana(proeminencias);
+      }
+
+      double maxPont = 0.0;
+      for (final v in pontuacoes.values) {
+        if (v > maxPont) maxPont = v;
+      }
+      if (maxPont > 0) {
+        for (final n in [5, 6, 7]) {
+          pontuacoes[n] = pontuacoes[n]! / maxPont;
+        }
+      }
+
+      return pontuacoes;
+    }
+
+    final pontuacaoY = pontuarCandidatos(perfilY, matRetificadaPreliminar.rows);
+    final pontuacaoX = pontuarCandidatos(perfilX, matRetificadaPreliminar.cols);
+
+    int melhorQuadrado = 5;
+    double maiorSomaQuadrado = -1.0;
+    for (final n in [5, 6, 7]) {
+      final double soma = (pontuacaoY[n] ?? 0.0) + (pontuacaoX[n] ?? 0.0);
+      if (soma > maiorSomaQuadrado) {
+        maiorSomaQuadrado = soma;
+        melhorQuadrado = n;
+      }
+    }
+
+    (int, int) melhorRetangular = (5, 6);
+    double maiorSomaRetangular = -1.0;
+    for (final lin in [5, 6, 7]) {
+      for (final col in [5, 6, 7]) {
+        if (lin == col) continue;
+        final double soma = (pontuacaoY[lin] ?? 0.0) + (pontuacaoX[col] ?? 0.0);
+        if (soma > maiorSomaRetangular) {
+          maiorSomaRetangular = soma;
+          melhorRetangular = (lin, col);
+        }
+      }
+    }
+
+    if (maiorSomaRetangular > maiorSomaQuadrado * 1.18) {
+      return melhorRetangular;
+    } else {
+      return (melhorQuadrado, melhorQuadrado);
+    }
   }
 
   /// Refina as linhas e fatia as células em ordem RGB normalizada.
@@ -1079,99 +1337,11 @@ class ServicoGeometria {
     final int largRet = matRetificada.cols;
     final int altRet = matRetificada.rows;
 
-    final cinza = cv.cvtColor(matRetificada, cv.COLOR_BGR2GRAY);
-    final sobelX = cv.sobel(cinza, cv.MatType.CV_32FC1.value, 1, 0);
-    final sobelY = cv.sobel(cinza, cv.MatType.CV_32FC1.value, 0, 1);
-    final grad32f = cv.magnitude(sobelX, sobelY);
-
-    // Filtro morfológico Black-Hat para destacar frestas e vincos escuras entre as peças
-    final kernel15 = cv.getStructuringElement(cv.MORPH_RECT, (15, 15));
-    final blackhatMat = cv.morphologyEx(cinza, cv.MORPH_BLACKHAT, kernel15);
-    final blackhat32f = blackhatMat.convertTo(cv.MatType.CV_32FC1);
-
-    // Normalização dos dois mapas para [0..1]
-    final grad64 = grad32f.convertTo(cv.MatType.CV_64FC1);
-    final bh64 = blackhat32f.convertTo(cv.MatType.CV_64FC1);
-
-    double maxGrad = 0.0;
-    double maxBh = 0.0;
-    for (int r = 0; r < altRet; r++) {
-      for (int c = 0; c < largRet; c++) {
-        final vg = grad64.at<double>(r, c);
-        final vb = bh64.at<double>(r, c);
-        if (vg > maxGrad) maxGrad = vg;
-        if (vb > maxBh) maxBh = vb;
-      }
-    }
-    if (maxGrad == 0) maxGrad = 1.0;
-    if (maxBh == 0) maxBh = 1.0;
-
-    // Perfil de energia combinado (0.6 * Sobel + 0.4 * Black-Hat)
-    final Float64List perfilX = Float64List(largRet);
-    final Float64List perfilY = Float64List(altRet);
-
-    for (int r = 0; r < altRet; r++) {
-      for (int c = 0; c < largRet; c++) {
-        final double eg = grad64.at<double>(r, c) / maxGrad;
-        final double eb = bh64.at<double>(r, c) / maxBh;
-        final double energia = 0.6 * eg + 0.4 * eb;
-
-        perfilX[c] += energia;
-        perfilY[r] += energia;
-      }
-    }
-
     final int linhas = linhasMapeadas ?? 5;
     final int colunas = colunasMapeadas ?? 5;
     final int totalCelulas = linhas * colunas;
 
-    // Refinamento das linhas divisórias pelos vincos reais da imagem
-    final List<double> cortesX = List.filled(colunas + 1, 0.0);
-    final List<double> cortesY = List.filled(linhas + 1, 0.0);
-
-    cortesX[0] = 0.0;
-    cortesX[colunas] = largRet.toDouble();
-    cortesY[0] = 0.0;
-    cortesY[linhas] = altRet.toDouble();
-
-    final double largCelulaNom = largRet / colunas;
-    final double altCelulaNom = altRet / linhas;
-
-    for (int k = 1; k < colunas; k++) {
-      final double posNominal = k * largCelulaNom;
-      final double raioBusca = 0.08 * largCelulaNom;
-
-      final int minIdx = (posNominal - raioBusca).toInt().clamp(0, largRet - 1);
-      final int maxIdx = (posNominal + raioBusca).toInt().clamp(0, largRet - 1);
-
-      int melhorC = minIdx;
-      double maiorE = -1.0;
-      for (int c = minIdx; c <= maxIdx; c++) {
-        if (perfilX[c] > maiorE) {
-          maiorE = perfilX[c];
-          melhorC = c;
-        }
-      }
-      cortesX[k] = 0.65 * melhorC.toDouble() + 0.35 * posNominal;
-    }
-
-    for (int k = 1; k < linhas; k++) {
-      final double posNominal = k * altCelulaNom;
-      final double raioBusca = 0.08 * altCelulaNom;
-
-      final int minIdx = (posNominal - raioBusca).toInt().clamp(0, altRet - 1);
-      final int maxIdx = (posNominal + raioBusca).toInt().clamp(0, altRet - 1);
-
-      int melhorR = minIdx;
-      double maiorE = -1.0;
-      for (int r = minIdx; r <= maxIdx; r++) {
-        if (perfilY[r] > maiorE) {
-          maiorE = perfilY[r];
-          melhorR = r;
-        }
-      }
-      cortesY[k] = 0.65 * melhorR.toDouble() + 0.35 * posNominal;
-    }
+    final (cortesY, cortesX) = _calcularLinhasCorteAjustadas(matRetificada, linhas, colunas);
 
     // Montagem do tensor de lote NCHW [lote, 3, 160, 160] em ordem RGB
     final int tamanhoCanal = dimensaoClassificador * dimensaoClassificador;
@@ -1300,6 +1470,13 @@ class ServicoGeometria {
             };
           }
         }
+
+        matCropBgr.dispose();
+        matCropRgb.dispose();
+        matResized.dispose();
+        if (matCont != matResized) {
+          matCont.dispose();
+        }
       }
     }
 
@@ -1338,6 +1515,7 @@ class ServicoGeometria {
 
       caminhoGradeDebug = '$diretorioTemporario/depuracao_etapa3_grade_$tsGrade.jpg';
       cv.imwrite(caminhoGradeDebug, matGradeDebug);
+      matGradeDebug.dispose();
 
       final indicesAmostra = [
         0,                            // 1,1 (Canto Superior Esquerdo)
@@ -1384,11 +1562,13 @@ class ServicoGeometria {
 
           final roiDst = cv.Rect(dstX, dstY, 160, 160);
           matSingleCel.copyTo(matMosaico.region(roiDst));
+          matSingleCel.dispose();
         }
 
         final int tsMos = DateTime.now().millisecondsSinceEpoch;
         caminhoAmostraCelulasDebug = '$diretorioTemporario/depuracao_etapa3_amostra_celulas_$tsMos.jpg';
         cv.imwrite(caminhoAmostraCelulasDebug, matMosaico);
+        matMosaico.dispose();
       } catch (_) {}
 
       // 2. Reconstrução das 3 camadas individuais (Canal 0=R, Canal 1=G, Canal 2=B) em escala de cinza 320x320
@@ -1429,11 +1609,13 @@ class ServicoGeometria {
 
             final roiDst = cv.Rect(dstX, dstY, 160, 160);
             matSinglePlane.copyTo(matCamada.region(roiDst));
+            matSinglePlane.dispose();
           }
 
           final int tsCam = DateTime.now().millisecondsSinceEpoch;
           final String pathCam = '$diretorioTemporario/depuracao_etapa3_camada${cIdx}_$tsCam.jpg';
           cv.imwrite(pathCam, matCamada);
+          matCamada.dispose();
           caminhosCamadas.add(pathCam);
         }
 
@@ -1514,21 +1696,89 @@ Estatísticas do Tensor Normalizado:
     );
   }
 
-  double _calcularScoreGradeComPerfis(
-    Float64List perfilX,
-    Float64List perfilY,
-    int gridDim,
-    int larg,
-    int alt,
+  List<double> _ajustarCortesEixo(
+    Float64List perfil,
+    int tamanhoEixo,
+    int divisoes,
   ) {
-    double soma = 0.0;
-    for (int k = 1; k < gridDim; k++) {
-      final int cIdx = (larg * (k / gridDim)).toInt().clamp(0, larg - 1);
-      final int rIdx = (alt * (k / gridDim)).toInt().clamp(0, alt - 1);
-      soma += perfilX[cIdx] + perfilY[rIdx];
+    final double passo = tamanhoEixo / divisoes;
+    final int janela = math.max(5, (tamanhoEixo * 0.05).round());
+
+    final List<double?> posicoes = List.filled(divisoes + 1, null);
+    posicoes[0] = 0.0;
+    posicoes[divisoes] = tamanhoEixo.toDouble();
+
+    for (int k = 1; k < divisoes; k++) {
+      final double posTeorica = k * passo;
+      final int winStart = (posTeorica - janela).round().clamp(1, tamanhoEixo - 1);
+      final int winEnd = (posTeorica + janela).round().clamp(1, tamanhoEixo - 1);
+
+      double somaJanela = 0.0;
+      int qtdJanela = 0;
+      double valorPico = -1.0;
+      int posPico = winStart;
+
+      for (int idx = winStart; idx <= winEnd; idx++) {
+        final double val = perfil[idx];
+        somaJanela += val;
+        qtdJanela++;
+        if (val > valorPico) {
+          valorPico = val;
+          posPico = idx;
+        }
+      }
+
+      final double mediaJanela = qtdJanela > 0 ? (somaJanela / qtdJanela) : 0.0;
+
+      if (valorPico > 0 && valorPico >= 1.35 * mediaJanela) {
+        posicoes[k] = posPico.toDouble();
+      } else {
+        posicoes[k] = null;
+      }
     }
-    final int divisorias = gridDim - 1;
-    return divisorias > 0 ? (soma / divisorias) : soma;
+
+    for (int k = 1; k < divisoes; k++) {
+      if (posicoes[k] == null) {
+        int idxEsq = k - 1;
+        while (idxEsq >= 0 && posicoes[idxEsq] == null) {
+          idxEsq--;
+        }
+        int idxDir = k + 1;
+        while (idxDir <= divisoes && posicoes[idxDir] == null) {
+          idxDir++;
+        }
+        final double valEsq = posicoes[idxEsq]!;
+        final double valDir = posicoes[idxDir]!;
+        final double fracao = (k - idxEsq) / (idxDir - idxEsq);
+        posicoes[k] = valEsq + fracao * (valDir - valEsq);
+      }
+    }
+
+    final List<double> cortes = posicoes.map((e) => e!).toList();
+    cortes[0] = 0.0;
+    cortes[divisoes] = tamanhoEixo.toDouble();
+
+    final double espacamentoMinimo = math.max(10.0, passo * 0.45);
+    for (int k = 1; k < divisoes; k++) {
+      cortes[k] = math.max(cortes[k], cortes[k - 1] + espacamentoMinimo);
+      cortes[k] = math.min(cortes[k], cortes[divisoes] - (divisoes - k) * espacamentoMinimo);
+    }
+
+    return cortes;
+  }
+
+  (List<double>, List<double>) _calcularLinhasCorteAjustadas(
+    cv.Mat matRetificada,
+    int linhas,
+    int colunas,
+  ) {
+    final perfilY = _calcularPerfilVincos(matRetificada, eixoVertical: true);
+    final perfilX = _calcularPerfilVincos(matRetificada, eixoVertical: false);
+
+    final cortesY = _ajustarCortesEixo(perfilY, matRetificada.rows, linhas);
+    final cortesX = _ajustarCortesEixo(perfilX, matRetificada.cols, colunas);
+
+    return (cortesY, cortesX);
   }
 
   List<cv.Point2f> _obterVerticesDaCaixa(
