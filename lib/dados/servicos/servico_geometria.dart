@@ -209,6 +209,28 @@ class ServicoGeometria {
 
     final int minimoRestantes = math.max(12, (0.05 * totalPontos).floor());
 
+    // Injetar segmentos poligonais determinísticos de approxPolyDP como hipóteses no RANSAC
+    final aproxPoli = cv.approxPolyDP(maiorContorno, 0.008 * perimetro, true);
+    final ptsPoli = aproxPoli.toList();
+    aproxPoli.dispose();
+
+    final List<(math.Point<double>, math.Point<double>)> segmentosPoligono = [];
+    if (ptsPoli.length >= 2) {
+      final int nPoli = ptsPoli.length;
+      for (int i = 0; i < nPoli; i++) {
+        final pA = ptsPoli[i];
+        final pB = ptsPoli[(i + 1) % nPoli];
+        final double dx = (pB.x - pA.x).toDouble();
+        final double dy = (pB.y - pA.y).toDouble();
+        if (dx * dx + dy * dy >= 100.0) { // dist >= 10.0
+          segmentosPoligono.add((
+            math.Point<double>(pA.x.toDouble(), pA.y.toDouble()),
+            math.Point<double>(pB.x.toDouble(), pB.y.toDouble()),
+          ));
+        }
+      }
+    }
+
     List<_RetaCandidata> extrairRetasPeeling(int qtdAlvo, bool exigirSeparacaoAngular) {
       final List<math.Point<double>> restantesLoc = List<math.Point<double>>.from(pontosDensos);
       final rngLoc = math.Random(42);
@@ -221,19 +243,11 @@ class ServicoGeometria {
         List<math.Point<double>> melhoresInliers = [];
         double melhorPontuacao = -1.0;
 
-        for (int tent = 0; tent < 220; tent++) {
-          final idx1 = rngLoc.nextInt(restantesLoc.length);
-          int idx2 = rngLoc.nextInt(restantesLoc.length);
-          while (idx1 == idx2) {
-            idx2 = rngLoc.nextInt(restantesLoc.length);
-          }
-
-          final p1 = restantesLoc[idx1];
-          final p2 = restantesLoc[idx2];
+        void testarPar(math.Point<double> p1, math.Point<double> p2) {
           final double dx = p2.x - p1.x;
           final double dy = p2.y - p1.y;
           final double distSq = dx * dx + dy * dy;
-          if (distSq < 100.0) continue; // dist < 10.0
+          if (distSq < 100.0) return; // dist < 10.0
 
           final double dist = math.sqrt(distSq);
           final double dirX = dx / dist;
@@ -265,7 +279,7 @@ class ServicoGeometria {
                 break;
               }
             }
-            if (rejeitar) continue;
+            if (rejeitar) return;
           }
 
           int qtdIn = 0;
@@ -278,7 +292,7 @@ class ServicoGeometria {
             }
           }
 
-          if (qtdIn < 10) continue;
+          if (qtdIn < 10) return;
 
           double pontuacaoR = qtdIn.toDouble();
           if (exigirSeparacaoAngular && extraidas.isNotEmpty) {
@@ -294,6 +308,19 @@ class ServicoGeometria {
             maxInliers = qtdIn;
             melhoresInliers = inliersAtual;
           }
+        }
+
+        for (int tent = 0; tent < 350; tent++) {
+          final idx1 = rngLoc.nextInt(restantesLoc.length);
+          int idx2 = rngLoc.nextInt(restantesLoc.length);
+          while (idx1 == idx2) {
+            idx2 = rngLoc.nextInt(restantesLoc.length);
+          }
+          testarPar(restantesLoc[idx1], restantesLoc[idx2]);
+        }
+
+        for (final seg in segmentosPoligono) {
+          testarPar(seg.$1, seg.$2);
         }
 
         if (melhoresInliers.isEmpty) break;
@@ -340,8 +367,8 @@ class ServicoGeometria {
     final candidatas = extrairRetasPeeling(8, false);
     final quartetoBaseSeparado = extrairRetasPeeling(4, true);
 
-    // Preparar máscara reduzida para avaliação de IoU
-    final double escala = math.min(1.0, 160.0 / math.max(origLarg, origAlt));
+    // Preparar máscara reduzida para avaliação de IoU (resolução de 240px)
+    final double escala = math.min(1.0, 240.0 / math.max(origLarg, origAlt));
     final int escLarg = (origLarg * escala).toInt();
     final int escAlt = (origAlt * escala).toInt();
 
@@ -374,8 +401,11 @@ class ServicoGeometria {
       }
     }
 
-    List<cv.Point2f> melhorQuarteto = [];
-    double maiorPontuacaoFinal = -1.0;
+    List<cv.Point2f> melhorQuartetoAltaCob = [];
+    double maiorPontuacaoAltaCob = -1.0;
+
+    List<cv.Point2f> melhorQuartetoPadrao = [];
+    double maiorPontuacaoPadrao = -1.0;
 
     for (var q in quartetosAValidar) {
       final quarteto = List<_RetaCandidata>.from(q);
@@ -551,9 +581,17 @@ class ServicoGeometria {
       final double consistenciaAngular = math.max(0.0, 1.0 - (desvioOpostosMedio / 45.0));
 
       final double pontuacao = 0.50 * iouQuad + 0.35 * somaInliersNorm + 0.15 * consistenciaAngular;
-      if (pontuacao > maiorPontuacaoFinal) {
-        maiorPontuacaoFinal = pontuacao;
-        melhorQuarteto = ordInters;
+
+      if (coberturaReal >= 97.5) {
+        if (pontuacao > maiorPontuacaoAltaCob) {
+          maiorPontuacaoAltaCob = pontuacao;
+          melhorQuartetoAltaCob = ordInters;
+        }
+      }
+
+      if (pontuacao > maiorPontuacaoPadrao) {
+        maiorPontuacaoPadrao = pontuacao;
+        melhorQuartetoPadrao = ordInters;
       }
     }
 
@@ -562,7 +600,12 @@ class ServicoGeometria {
       mascaraCont.dispose();
     }
 
-    if (melhorQuarteto.isNotEmpty) return (melhorQuarteto, 'RansacPeelingProjetivo');
+    if (melhorQuartetoAltaCob.isNotEmpty) {
+      return (melhorQuartetoAltaCob, 'RansacPeelingProjetivo');
+    }
+    if (melhorQuartetoPadrao.isNotEmpty) {
+      return (melhorQuartetoPadrao, 'RansacPeelingProjetivo');
+    }
 
     // Se não validou nenhum, mas temos quartetoBaseSeparado e precisamos de fallback final
     if (quartetoBaseSeparado.length == 4) {
@@ -670,12 +713,25 @@ class ServicoGeometria {
         );
         for (int r = 0; r < dimensaoMascara; r++) {
           for (int c = 0; c < dimensaoMascara; c++) {
-            double logit = mascaraFlatten[r * dimensaoMascara + c];
-            mascaraMat.set<double>(r, c, logit > 0.0 ? 255.0 : 0.0);
+            mascaraMat.set<double>(r, c, mascaraFlatten[r * dimensaoMascara + c]);
           }
         }
-        final mascara8u = mascaraMat.convertTo(cv.MatType.CV_8UC1);
-        final mascaraResized = cv.resize(mascara8u, (origLarg, origAlt), interpolation: cv.INTER_LINEAR);
+        final mascaraLogitsRedim = cv.resize(
+          mascaraMat,
+          (origLarg, origAlt),
+          interpolation: cv.INTER_LINEAR,
+        );
+        final mascaraBinaria = cv.threshold(
+          mascaraLogitsRedim,
+          0.0,
+          255.0,
+          cv.THRESH_BINARY,
+        ).$2;
+        final mascaraResized = mascaraBinaria.convertTo(cv.MatType.CV_8UC1);
+
+        mascaraMat.dispose();
+        mascaraLogitsRedim.dispose();
+        mascaraBinaria.dispose();
 
         final mascaraVerde = cv.Mat.create(
           rows: origAlt,
@@ -692,6 +748,10 @@ class ServicoGeometria {
           0,
         );
         matOverlaid.copyTo(matDebug, mask: mascaraResized);
+
+        mascaraResized.dispose();
+        mascaraVerde.dispose();
+        matOverlaid.dispose();
       } catch (_) {}
     }
 
@@ -758,24 +818,23 @@ class ServicoGeometria {
           }
         }
 
-        final mascaraBinaria = cv.threshold(
+        final mascaraLogitsRedim = cv.resize(
           mascaraMat,
-          0.0,
-          255.0,
-          cv.THRESH_BINARY,
-        ).$2;
-        final mascara8u = mascaraBinaria.convertTo(cv.MatType.CV_8UC1);
-
-        // Sem erosão morfológica, manter o contorno fiel
-        final mascaraRedimensionada = cv.resize(
-          mascara8u,
           (origLarg, origAlt),
           interpolation: cv.INTER_LINEAR,
         );
 
+        final mascaraBinaria = cv.threshold(
+          mascaraLogitsRedim,
+          0.0,
+          255.0,
+          cv.THRESH_BINARY,
+        ).$2;
+        final mascaraRedimensionada = mascaraBinaria.convertTo(cv.MatType.CV_8UC1);
+
         mascaraMat.dispose();
+        mascaraLogitsRedim.dispose();
         mascaraBinaria.dispose();
-        mascara8u.dispose();
 
         final contornos = cv.findContours(
           mascaraRedimensionada,
@@ -967,6 +1026,7 @@ class ServicoGeometria {
       matOriginal,
       matHomografiaPreliminar,
       (tamanhoTarget.toInt(), tamanhoTarget.toInt()),
+      flags: cv.INTER_CUBIC,
     );
 
     // Usa a preliminar 980x980 para estimar N linhas e N colunas
@@ -991,6 +1051,7 @@ class ServicoGeometria {
       matOriginal,
       matHomografiaFinal,
       (largFinal.toInt(), altFinal.toInt()),
+      flags: cv.INTER_CUBIC,
     );
 
     srcMat.dispose();
@@ -1102,7 +1163,7 @@ class ServicoGeometria {
     final int numFatias = math.min(20, math.max(4, larguraTransversal ~/ 20));
     final List<int> fatias = List.generate(
       numFatias + 1,
-      (k) => (k * larguraTransversal / numFatias).round(),
+      (k) => (k * larguraTransversal / numFatias).floor(),
     );
 
     final List<List<double>> mediasFatias = List.generate(
@@ -1186,8 +1247,14 @@ class ServicoGeometria {
     for (int pos = 0; pos < comprimentoEixo; pos++) {
       double tendenciaPos = 0.0;
       for (int i = -raioKernel; i <= raioKernel; i++) {
-        final int idxClamped = (pos + i).clamp(0, comprimentoEixo - 1);
-        tendenciaPos += perfilBruto[idxClamped] * kernel1D[i + raioKernel];
+        int idx = pos + i;
+        if (idx < 0) {
+          idx = -idx;
+        } else if (idx >= comprimentoEixo) {
+          idx = 2 * (comprimentoEixo - 1) - idx;
+        }
+        final int idxRefletido = idx.clamp(0, comprimentoEixo - 1);
+        tendenciaPos += perfilBruto[idxRefletido] * kernel1D[i + raioKernel];
       }
       perfil[pos] = math.max(0.0, perfilBruto[pos] - tendenciaPos);
     }
@@ -1360,21 +1427,17 @@ class ServicoGeometria {
 
     for (int l = 0; l < linhas; l++) {
       for (int c = 0; c < colunas; c++) {
-        final double xStart = cortesX[c];
-        final double xEnd = cortesX[c + 1];
-        final double yStart = cortesY[l];
-        final double yEnd = cortesY[l + 1];
+        const int margemInterna = 4;
 
-        final double cellW = xEnd - xStart;
-        final double cellH = yEnd - yStart;
+        final int x1 = (cortesX[c].round() + margemInterna).clamp(0, largRet - 1);
+        final int x2 = (cortesX[c + 1].round() - margemInterna).clamp(x1 + 1, largRet);
+        final int y1 = (cortesY[l].round() + margemInterna).clamp(0, altRet - 1);
+        final int y2 = (cortesY[l + 1].round() - margemInterna).clamp(y1 + 1, altRet);
 
-        final double margemW = 0.03 * cellW;
-        final double margemH = 0.03 * cellH;
-
-        final int x = (xStart + margemW).toInt().clamp(0, largRet - 1);
-        final int y = (yStart + margemH).toInt().clamp(0, altRet - 1);
-        final int w = (cellW - 2 * margemW).toInt().clamp(1, largRet - x);
-        final int h = (cellH - 2 * margemH).toInt().clamp(1, altRet - y);
+        final int x = x1;
+        final int y = y1;
+        final int w = x2 - x1;
+        final int h = y2 - y1;
 
         final roiRect = cv.Rect(x, y, w, h);
         final matCropBgr = matRetificada.region(roiRect).clone();
