@@ -100,7 +100,7 @@ class PintorRegioesTabuleiro extends CustomPainter {
     }
   }
 
-  /// Desenha a visualização limpa do Modo Normal (película translúcida e contorno perimetral externo com brilho).
+  /// Desenha a visualização limpa do Modo Normal (névoa translúcida e contorno perimetral recortado 100% por dentro do território).
   void _pintarModoNormal(
     Canvas canvas,
     Size size,
@@ -128,53 +128,63 @@ class PintorRegioesTabuleiro extends CustomPainter {
       }
     }
 
-    // 2. Preenchimento translúcido sutil (opacidade ~0.14) por célula
-    final Paint paintPelicula = Paint()..style = PaintingStyle.fill;
+    // Atribui ID único para qualquer célula não-vazia isolada (ex.: castelo ou região fora da lista BFS)
+    int contadorIdUnico = regioes != null ? regioes!.length : 0;
     for (int l = 0; l < linhas; l++) {
       for (int c = 0; c < colunas; c++) {
-        final celula = grade[l][c];
-        if (celula.terreno == TipoTerreno.vazio) continue;
-
-        final Rect rect = Rect.fromLTWH(
-          c * larguraCelula,
-          l * alturaCelula,
-          larguraCelula,
-          alturaCelula,
-        );
-
-        paintPelicula.color = celula.terreno.corPrincipal.withValues(alpha: 0.14);
-        canvas.drawRect(rect, paintPelicula);
+        if (grade[l][c].terreno != TipoTerreno.vazio && matrizIdRegioes[l][c] == -1) {
+          matrizIdRegioes[l][c] = contadorIdUnico++;
+        }
       }
     }
 
-    // 3. Desenho do contorno externo (apenas no perímetro externo de cada região)
-    const double espessuraNitida = 2.5;
-    const double espessuraBrilho = 5.0;
-
+    // Agrupa todas as células por território/ID único
+    final Map<int, List<CelulaTabuleiro>> territoriosPorId = {};
     for (int l = 0; l < linhas; l++) {
       for (int c = 0; c < colunas; c++) {
-        final celula = grade[l][c];
-        if (celula.terreno == TipoTerreno.vazio) continue;
-
-        final int idRegiaoAtual = matrizIdRegioes[l][c];
-
-        Color corBorda = celula.terreno.corPrincipal;
-        if (celula.terreno == TipoTerreno.castelo) {
-          corBorda = const Color(0xFFFFD700); // Dourado brilhante para o castelo
+        final int id = matrizIdRegioes[l][c];
+        if (id != -1) {
+          territoriosPorId.putIfAbsent(id, () => []).add(grade[l][c]);
         }
+      }
+    }
 
-        final Paint paintBrilho = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = espessuraBrilho
-          ..color = corBorda.withValues(alpha: 0.75)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+    // 2. Pintar cada território de forma isolada usando clipPath (garante bordas estritamente internas)
+    for (final entrada in territoriosPorId.entries) {
+      final int idTerritorio = entrada.key;
+      final List<CelulaTabuleiro> celulasTerritorio = entrada.value;
+      if (celulasTerritorio.isEmpty) continue;
 
-        final Paint paintNitido = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeWidth = espessuraNitida
-          ..color = corBorda;
+      final TipoTerreno terreno = celulasTerritorio.first.terreno;
+
+      // Construção do Path completo da região
+      final Path caminhoTerritorio = Path();
+      for (final cel in celulasTerritorio) {
+        caminhoTerritorio.addRect(
+          Rect.fromLTWH(
+            cel.coluna * larguraCelula,
+            cel.linha * alturaCelula,
+            larguraCelula,
+            alturaCelula,
+          ),
+        );
+      }
+
+      canvas.save();
+      canvas.clipPath(caminhoTerritorio);
+
+      // Névoa translúcida (opacidade 0.30)
+      final Paint paintPelicula = Paint()
+        ..style = PaintingStyle.fill
+        ..color = terreno.corPrincipal.withValues(alpha: 0.30);
+      canvas.drawPath(caminhoTerritorio, paintPelicula);
+
+      // Construção do Path do perímetro externo do território
+      final Path caminhoPerimetro = Path();
+
+      for (final cel in celulasTerritorio) {
+        final int l = cel.linha;
+        final int c = cel.coluna;
 
         final double topo = l * alturaCelula;
         final double base = (l + 1) * alturaCelula;
@@ -182,45 +192,51 @@ class PintorRegioesTabuleiro extends CustomPainter {
         final double dir = (c + 1) * larguraCelula;
 
         // Borda Superior
-        final bool eBordaSuperior =
-            (l == 0) || (matrizIdRegioes[l - 1][c] != idRegiaoAtual);
-        if (eBordaSuperior) {
-          final p1 = Offset(esq, topo);
-          final p2 = Offset(dir, topo);
-          canvas.drawLine(p1, p2, paintBrilho);
-          canvas.drawLine(p1, p2, paintNitido);
+        if (l == 0 || matrizIdRegioes[l - 1][c] != idTerritorio) {
+          caminhoPerimetro.moveTo(esq, topo);
+          caminhoPerimetro.lineTo(dir, topo);
         }
-
         // Borda Inferior
-        final bool eBordaInferior =
-            (l == linhas - 1) || (matrizIdRegioes[l + 1][c] != idRegiaoAtual);
-        if (eBordaInferior) {
-          final p1 = Offset(esq, base);
-          final p2 = Offset(dir, base);
-          canvas.drawLine(p1, p2, paintBrilho);
-          canvas.drawLine(p1, p2, paintNitido);
+        if (l == linhas - 1 || matrizIdRegioes[l + 1][c] != idTerritorio) {
+          caminhoPerimetro.moveTo(esq, base);
+          caminhoPerimetro.lineTo(dir, base);
         }
-
         // Borda Esquerda
-        final bool eBordaEsquerda =
-            (c == 0) || (matrizIdRegioes[l][c - 1] != idRegiaoAtual);
-        if (eBordaEsquerda) {
-          final p1 = Offset(esq, topo);
-          final p2 = Offset(esq, base);
-          canvas.drawLine(p1, p2, paintBrilho);
-          canvas.drawLine(p1, p2, paintNitido);
+        if (c == 0 || matrizIdRegioes[l][c - 1] != idTerritorio) {
+          caminhoPerimetro.moveTo(esq, topo);
+          caminhoPerimetro.lineTo(esq, base);
         }
-
         // Borda Direita
-        final bool eBordaDireita =
-            (c == colunas - 1) || (matrizIdRegioes[l][c + 1] != idRegiaoAtual);
-        if (eBordaDireita) {
-          final p1 = Offset(dir, topo);
-          final p2 = Offset(dir, base);
-          canvas.drawLine(p1, p2, paintBrilho);
-          canvas.drawLine(p1, p2, paintNitido);
+        if (c == colunas - 1 || matrizIdRegioes[l][c + 1] != idTerritorio) {
+          caminhoPerimetro.moveTo(dir, topo);
+          caminhoPerimetro.lineTo(dir, base);
         }
       }
+
+      final Color corBorda = terreno.corPrincipal;
+
+      // Desenho do brilho e borda estritamente por dentro do território via clipPath
+      // strokeWidth = 10.0 cortado por metade resulta em 5.0px de brilho estritamente interno
+      final Paint paintBrilho = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.square
+        ..strokeJoin = StrokeJoin.miter
+        ..strokeWidth = 10.0
+        ..color = corBorda.withValues(alpha: 0.75)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+
+      // strokeWidth = 6.0 cortado por metade resulta em 3.0px de borda nítida estritamente interna
+      final Paint paintNitido = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.square
+        ..strokeJoin = StrokeJoin.miter
+        ..strokeWidth = 6.0
+        ..color = corBorda;
+
+      canvas.drawPath(caminhoPerimetro, paintBrilho);
+      canvas.drawPath(caminhoPerimetro, paintNitido);
+
+      canvas.restore();
     }
   }
 
@@ -244,7 +260,8 @@ class _SegmentoHorizontal {
   double get centroColuna => (colunaInicio + colunaFim) / 2.0;
 }
 
-/// Widget que posiciona e renderiza as pílulas flutuantes de pontuação sobre cada região pontuável.
+/// Widget que posiciona e renderiza as pílulas flutuantes de pontuação sobre cada região pontuável
+/// com medição exata, clamp rigoroso e sistema anti-sobreposição.
 class PilulasPontuacaoRegioes extends StatelessWidget {
   final List<RegiaoTerreno> regioes;
   final int totalLinhas;
@@ -257,8 +274,68 @@ class PilulasPontuacaoRegioes extends StatelessWidget {
     required this.totalColunas,
   });
 
-  /// Calcula o ponto médio inteligente dentro da região mais larga (evitando buracos em L ou U).
-  Offset _calcularCentroPilula(RegiaoTerreno regiao) {
+  /// Medição exata aproximada das dimensões reais da pílula usando TextPainter.
+  static Size medirTamanhoPilula({
+    required RegiaoTerreno regiao,
+    required int dimensaoGrade,
+  }) {
+    double fonteLinha1 = 11.0;
+    double fonteLinha2 = 12.0;
+    double tamanhoIcone = 12.5;
+    double paddingH = 7.0;
+    double paddingV = 4.0;
+
+    if (dimensaoGrade >= 7) {
+      fonteLinha1 = 9.0;
+      fonteLinha2 = 10.0;
+      tamanhoIcone = 10.0;
+      paddingH = 5.0;
+      paddingV = 3.0;
+    } else if (dimensaoGrade == 6) {
+      fonteLinha1 = 10.0;
+      fonteLinha2 = 11.0;
+      tamanhoIcone = 11.0;
+      paddingH = 6.0;
+      paddingV = 3.5;
+    }
+
+    final tpLinha1 = TextPainter(
+      text: TextSpan(
+        text: '${regiao.quantidadeCelulas}   × ${regiao.quantidadeCoroas} 👑',
+        style: TextStyle(
+          fontSize: fonteLinha1,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final double larguraLinha1 = tpLinha1.width + tamanhoIcone;
+
+    final tpLinha2 = TextPainter(
+      text: TextSpan(
+        text: '= ${regiao.pontos} pts',
+        style: TextStyle(
+          fontSize: fonteLinha2,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final double larguraLinha2 = tpLinha2.width;
+
+    final double larguraConteudo = max(larguraLinha1, larguraLinha2);
+    final double alturaConteudo = tpLinha1.height + tpLinha2.height + 2.0;
+
+    final double larguraTotal = larguraConteudo + (paddingH * 2) + 4.0;
+    final double alturaTotal = alturaConteudo + (paddingV * 2) + 2.0;
+
+    return Size(larguraTotal, alturaTotal);
+  }
+
+  /// Calcula o centro inteligente da região no segmento horizontal mais largo.
+  Offset _calcularCentroSegmentoMaisLargo(RegiaoTerreno regiao) {
     if (regiao.celulas.isEmpty || totalLinhas == 0 || totalColunas == 0) {
       return const Offset(0.5, 0.5);
     }
@@ -343,6 +420,60 @@ class PilulasPontuacaoRegioes extends StatelessWidget {
     return Offset(posX, posY);
   }
 
+  /// Gera a lista ordenada de pontos candidatos em pixels para o posicionamento da pílula.
+  List<Offset> _gerarPontosCandidatos({
+    required RegiaoTerreno regiao,
+    required double larguraTotal,
+    required double alturaTotal,
+  }) {
+    final double larguraCelula = larguraTotal / totalColunas;
+    final double alturaCelula = alturaTotal / totalLinhas;
+
+    // Centroide da região em pixels
+    double somaX = 0;
+    double somaY = 0;
+    for (final cel in regiao.celulas) {
+      somaX += (cel.coluna + 0.5) * larguraCelula;
+      somaY += (cel.linha + 0.5) * alturaCelula;
+    }
+    final double centroideX = somaX / regiao.celulas.length;
+    final double centroideY = somaY / regiao.celulas.length;
+
+    // Candidato 1: Centro do segmento mais largo
+    final Offset centroSegmentoRel = _calcularCentroSegmentoMaisLargo(regiao);
+    final Offset cand1 = Offset(
+      centroSegmentoRel.dx * larguraTotal,
+      centroSegmentoRel.dy * alturaTotal,
+    );
+
+    final List<Offset> candidatos = [cand1];
+
+    // Candidatos seguintes: Centro de cada célula individual da região, ordenados pela distância ao centroide
+    final List<Offset> celulasPontos = regiao.celulas.map((cel) {
+      return Offset(
+        (cel.coluna + 0.5) * larguraCelula,
+        (cel.linha + 0.5) * alturaCelula,
+      );
+    }).toList();
+
+    celulasPontos.sort((a, b) {
+      final double distA = (a.dx - centroideX) * (a.dx - centroideX) +
+          (a.dy - centroideY) * (a.dy - centroideY);
+      final double distB = (b.dx - centroideX) * (b.dx - centroideX) +
+          (b.dy - centroideY) * (b.dy - centroideY);
+      return distA.compareTo(distB);
+    });
+
+    for (final ptn in celulasPontos) {
+      // Evita duplicar o candidato 1 se estiver muito próximo
+      if ((ptn.dx - cand1.dx).abs() > 4.0 || (ptn.dy - cand1.dy).abs() > 4.0) {
+        candidatos.add(ptn);
+      }
+    }
+
+    return candidatos;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (regioes.isEmpty || totalLinhas == 0 || totalColunas == 0) {
@@ -355,87 +486,199 @@ class PilulasPontuacaoRegioes extends StatelessWidget {
       builder: (context, constraints) {
         final double larguraTotal = constraints.maxWidth;
         final double alturaTotal = constraints.maxHeight;
+        const double margemBorda = 4.0;
 
-        final List<Widget> pilulas = [];
+        // 1. Filtrar regiões pontuáveis e ordenar da MENOR para a MAIOR quantidade de células
+        final List<RegiaoTerreno> regioesPontuaveis = regioes.where((r) {
+          return r.terreno != TipoTerreno.vazio &&
+              r.terreno != TipoTerreno.castelo &&
+              r.quantidadeCoroas > 0;
+        }).toList();
 
-        for (final regiao in regioes) {
-          // Oculta pílulas para castelo, vazio e regiões sem coroas
-          if (regiao.terreno == TipoTerreno.vazio ||
-              regiao.terreno == TipoTerreno.castelo ||
-              regiao.quantidadeCoroas <= 0) {
-            continue;
+        regioesPontuaveis.sort((a, b) => a.celulas.length.compareTo(b.celulas.length));
+
+        final List<Rect> rectsAlocados = [];
+        final Map<RegiaoTerreno, Rect> mapaPosicionamento = {};
+
+        // 2. Alocação gulosa de posições sem sobreposição
+        for (final regiao in regioesPontuaveis) {
+          final Size tamanhoPilula = medirTamanhoPilula(
+            regiao: regiao,
+            dimensaoGrade: dimensaoGrade,
+          );
+          final double wPill = tamanhoPilula.width;
+          final double hPill = tamanhoPilula.height;
+
+          final List<Offset> candidatos = _gerarPontosCandidatos(
+            regiao: regiao,
+            larguraTotal: larguraTotal,
+            alturaTotal: alturaTotal,
+          );
+
+          Rect? melhorRect;
+
+          for (final cand in candidatos) {
+            final double leftUnclamped = cand.dx - wPill / 2;
+            final double topUnclamped = cand.dy - hPill / 2;
+
+            final double leftClamped = leftUnclamped.clamp(
+              margemBorda,
+              max(margemBorda, larguraTotal - wPill - margemBorda),
+            );
+            final double topClamped = topUnclamped.clamp(
+              margemBorda,
+              max(margemBorda, alturaTotal - hPill - margemBorda),
+            );
+
+            final Rect rectCand = Rect.fromLTWH(leftClamped, topClamped, wPill, hPill);
+
+            // Verifica colisão com rects já alocados (considerando folga mínima de 4.0px total -> inflate 2.0px)
+            final bool colide = rectsAlocados.any(
+              (r) => r.inflate(2.0).overlaps(rectCand.inflate(2.0)),
+            );
+
+            if (!colide) {
+              melhorRect = rectCand;
+              break;
+            }
           }
 
-          final Offset offsetRelativo = _calcularCentroPilula(regiao);
+          // 3. Fallback de repulsão iterativa caso haja colisão inevitável
+          if (melhorRect == null) {
+            final Offset candPadrao = candidatos[0];
+            final double leftUnclamped = candPadrao.dx - wPill / 2;
+            final double topUnclamped = candPadrao.dy - hPill / 2;
 
-          final double posX = offsetRelativo.dx * larguraTotal;
-          final double posY = offsetRelativo.dy * alturaTotal;
+            double currentLeft = leftUnclamped.clamp(
+              margemBorda,
+              max(margemBorda, larguraTotal - wPill - margemBorda),
+            );
+            double currentTop = topUnclamped.clamp(
+              margemBorda,
+              max(margemBorda, alturaTotal - hPill - margemBorda),
+            );
 
-          pilulas.add(
-            _PilulaPontuacaoPosicionada(
+            Rect rectAtual = Rect.fromLTWH(currentLeft, currentTop, wPill, hPill);
+
+            // Loop de resolução de repulsão física (até 25 iterações)
+            for (int iter = 0; iter < 25; iter++) {
+              bool houveColisao = false;
+
+              for (final outro in rectsAlocados) {
+                final Rect r1 = rectAtual.inflate(2.0);
+                final Rect r2 = outro.inflate(2.0);
+
+                if (r1.overlaps(r2)) {
+                  houveColisao = true;
+
+                  final double penX = min(r1.right, r2.right) - max(r1.left, r2.left);
+                  final double penY = min(r1.bottom, r2.bottom) - max(r1.top, r2.top);
+
+                  double shiftX = 0;
+                  double shiftY = 0;
+
+                  if (penX < penY) {
+                    shiftX = (rectAtual.center.dx >= outro.center.dx ? 1 : -1) * (penX / 2 + 1.0);
+                  } else {
+                    shiftY = (rectAtual.center.dy >= outro.center.dy ? 1 : -1) * (penY / 2 + 1.0);
+                  }
+
+                  currentLeft += shiftX;
+                  currentTop += shiftY;
+
+                  // Re-aplica o clamp rigoroso dentro do tabuleiro
+                  currentLeft = currentLeft.clamp(
+                    margemBorda,
+                    max(margemBorda, larguraTotal - wPill - margemBorda),
+                  );
+                  currentTop = currentTop.clamp(
+                    margemBorda,
+                    max(margemBorda, alturaTotal - hPill - margemBorda),
+                  );
+
+                  rectAtual = Rect.fromLTWH(currentLeft, currentTop, wPill, hPill);
+                }
+              }
+
+              if (!houveColisao) break;
+            }
+
+            melhorRect = rectAtual;
+          }
+
+          rectsAlocados.add(melhorRect);
+          mapaPosicionamento[regiao] = melhorRect;
+        }
+
+        // 4. Construção dos widgets Positioned com as coordenadas calculadas
+        final List<Widget> widgetsPilulas = [];
+
+        for (final entrada in mapaPosicionamento.entries) {
+          final regiao = entrada.key;
+          final rect = entrada.value;
+
+          widgetsPilulas.add(
+            Positioned(
               key: ValueKey('pilula_${regiao.terreno.name}_${regiao.celulas.first.linha}_${regiao.celulas.first.coluna}'),
-              regiao: regiao,
-              centroX: posX,
-              centroY: posY,
-              larguraTotal: larguraTotal,
-              alturaTotal: alturaTotal,
-              dimensaoGrade: dimensaoGrade,
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+              child: _PilulaPontuacao(
+                regiao: regiao,
+                dimensaoGrade: dimensaoGrade,
+              ),
             ),
           );
         }
 
         return Stack(
           fit: StackFit.expand,
-          children: pilulas,
+          children: widgetsPilulas,
         );
       },
     );
   }
 }
 
-/// Pílula de pontuação individual posicionada com clamp nas bordas do tabuleiro.
-class _PilulaPontuacaoPosicionada extends StatelessWidget {
+/// Pílula de pontuação em 2 linhas (compacta, com bom contraste e destaque dourado para o total).
+class _PilulaPontuacao extends StatelessWidget {
   final RegiaoTerreno regiao;
-  final double centroX;
-  final double centroY;
-  final double larguraTotal;
-  final double alturaTotal;
   final int dimensaoGrade;
 
-  const _PilulaPontuacaoPosicionada({
-    super.key,
+  const _PilulaPontuacao({
     required this.regiao,
-    required this.centroX,
-    required this.centroY,
-    required this.larguraTotal,
-    required this.alturaTotal,
     required this.dimensaoGrade,
   });
 
   @override
   Widget build(BuildContext context) {
-    // Dimensionamento responsivo por tamanho de grade (5x5, 6x6, 7x7)
-    double tamanhoFonte = 11.5;
-    double tamanhoIcone = 13.0;
-    EdgeInsets paddingPilula = const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5);
+    double fonteLinha1 = 11.0;
+    double fonteLinha2 = 12.0;
+    double tamanhoIcone = 12.5;
+    EdgeInsets paddingPilula = const EdgeInsets.symmetric(horizontal: 7, vertical: 4);
 
     if (dimensaoGrade >= 7) {
-      tamanhoFonte = 9.0;
-      tamanhoIcone = 10.5;
-      paddingPilula = const EdgeInsets.symmetric(horizontal: 4, vertical: 2);
+      fonteLinha1 = 9.0;
+      fonteLinha2 = 10.0;
+      tamanhoIcone = 10.0;
+      paddingPilula = const EdgeInsets.symmetric(horizontal: 5, vertical: 3);
     } else if (dimensaoGrade == 6) {
-      tamanhoFonte = 10.0;
-      tamanhoIcone = 11.5;
-      paddingPilula = const EdgeInsets.symmetric(horizontal: 5, vertical: 2.5);
+      fonteLinha1 = 10.0;
+      fonteLinha2 = 11.0;
+      tamanhoIcone = 11.0;
+      paddingPilula = const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5);
     }
 
-    final childPilula = Container(
+    final Color corIcone = _corIconeSobreFundoEscuro(regiao.terreno);
+
+    return Container(
       padding: paddingPilula,
       decoration: BoxDecoration(
-        color: const Color(0xCC18181B),
-        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xD918181B),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: Colors.white24,
+          color: Colors.white30,
           width: 1.0,
         ),
         boxShadow: const [
@@ -446,56 +689,74 @@ class _PilulaPontuacaoPosicionada extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
+          // Linha 1: <celulas> <icone> × <coroas> 👑
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${regiao.quantidadeCelulas}',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: fonteLinha1,
+                  fontWeight: FontWeight.bold,
+                  height: 1.1,
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(
+                regiao.terreno.icone,
+                size: tamanhoIcone,
+                color: corIcone,
+              ),
+              Text(
+                ' × ${regiao.quantidadeCoroas} ',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: fonteLinha1,
+                  fontWeight: FontWeight.bold,
+                  height: 1.1,
+                ),
+              ),
+              Text(
+                '👑',
+                style: TextStyle(
+                  fontSize: fonteLinha1 * 0.9,
+                  height: 1.1,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 1),
+          // Linha 2: = <pontos> pts
           Text(
-            '${regiao.quantidadeCelulas}',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: tamanhoFonte,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(width: 2),
-          Icon(
-            regiao.terreno.icone,
-            size: tamanhoIcone,
-            color: regiao.terreno.corPrincipal,
-          ),
-          Text(
-            ' × ${regiao.quantidadeCoroas} ',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: tamanhoFonte,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const Text(
-            '👑',
-            style: TextStyle(fontSize: 10),
-          ),
-          Text(
-            ' = ${regiao.pontos} pts',
+            '= ${regiao.pontos} pts',
             style: TextStyle(
               color: const Color(0xFFFFD700),
-              fontSize: tamanhoFonte,
+              fontSize: fonteLinha2,
               fontWeight: FontWeight.bold,
+              height: 1.1,
             ),
           ),
         ],
       ),
     );
+  }
 
-    // Usa FractionalTranslation para centralizar a pílula exatamente em (centroX, centroY) e aplicar clamp
-    return Positioned(
-      left: centroX.clamp(30.0, max(30.0, larguraTotal - 30.0)),
-      top: centroY.clamp(16.0, max(16.0, alturaTotal - 16.0)),
-      child: FractionalTranslation(
-        translation: const Offset(-0.5, -0.5),
-        child: childPilula,
-      ),
-    );
+  Color _corIconeSobreFundoEscuro(TipoTerreno terreno) {
+    final hsl = HSLColor.fromColor(terreno.corPrincipal);
+    if (terreno == TipoTerreno.mina) {
+      return hsl.withLightness(max(hsl.lightness, 0.72)).toColor();
+    }
+    return hsl
+        .withLightness(max(hsl.lightness, 0.62))
+        .withSaturation(min(1.0, max(hsl.saturation, 0.65)))
+        .toColor();
   }
 }
 
