@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../dominio/entidades/celula_tabuleiro.dart';
 import '../../dominio/entidades/resultado_pontuacao.dart';
 import '../../dominio/entidades/tipo_terreno.dart';
+import '../../nucleo/provedores/provedor_configuracoes.dart';
 import '../../nucleo/provedores/provedor_partida.dart';
 import '../widgets/grade_auditoria_tabuleiro.dart';
 import '../widgets/modal_processamento.dart';
@@ -311,6 +312,7 @@ class _TelaPontuacaoKingdominoState
   @override
   Widget build(BuildContext context) {
     final estadoPartida = ref.watch(provedorPartida);
+    final modoDepuracao = ref.watch(provedorModoDepuracao);
     final resultado = estadoPartida.ultimoResultado;
     final bool processado = resultado != null;
 
@@ -354,7 +356,7 @@ class _TelaPontuacaoKingdominoState
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: processado
-                              ? _buildBoardView(resultado)
+                              ? _buildBoardView(resultado, modoDepuracao)
                               : (_caminhoFotoCapturada != null &&
                                       File(_caminhoFotoCapturada!).existsSync()
                                   ? Image.file(
@@ -488,7 +490,7 @@ class _TelaPontuacaoKingdominoState
     }
   }
 
-  Widget _buildBoardView(ResultadoPontuacao resultado) {
+  Widget _buildBoardView(ResultadoPontuacao resultado, bool modoDepuracao) {
     return InteractiveViewer(
       maxScale: 4.0,
       minScale: 1.0,
@@ -506,6 +508,7 @@ class _TelaPontuacaoKingdominoState
           GradeAuditoriaTabuleiro(
             grade5x5: resultado.grade5x5,
             regioes: resultado.regioes,
+            modoDepuracao: modoDepuracao,
             aoTocarCelula: (l, c) {
               final celula = resultado.grade5x5[l][c];
               _exibirBottomSheetEdicaoCelula(celula);

@@ -164,7 +164,7 @@ class TelaConfiguracoes extends ConsumerWidget {
               onChanged: notificadorConfig.alternarUsarBancadaDepuracao,
               title: const Text('Modo Desenvolvedor (Bancada de Depuração)'),
               subtitle: const Text(
-                'Ao selecionar o jogo, abre a bancada de testes. Se desativado, abre a captura por câmera.',
+                'Ativa a bancada de testes e a exibição detalhada de depuração por célula no tabuleiro.',
               ),
             ),
             const SizedBox(height: 24),

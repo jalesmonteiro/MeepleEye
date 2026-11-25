@@ -16,6 +16,9 @@ class EstadoConfiguracoes {
     this.usarBancadaDepuracao = false,
   });
 
+  /// O modo de depuração visual do tabuleiro é ativado/desativado junto ao Modo Desenvolvedor.
+  bool get modoDepuracao => usarBancadaDepuracao;
+
   EstadoConfiguracoes copiarCom({
     bool? padraoBonusHarmonia,
     bool? padraoBonusReinoDoMeio,
@@ -45,7 +48,9 @@ class NotificadorConfiguracoes extends StateNotifier<EstadoConfiguracoes> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final usarBancada = prefs.getBool(_chaveBancada) ?? false;
-      state = state.copiarCom(usarBancadaDepuracao: usarBancada);
+      state = state.copiarCom(
+        usarBancadaDepuracao: usarBancada,
+      );
     } catch (_) {}
   }
 
@@ -77,4 +82,8 @@ class NotificadorConfiguracoes extends StateNotifier<EstadoConfiguracoes> {
 final provedorConfiguracoes =
     StateNotifierProvider<NotificadorConfiguracoes, EstadoConfiguracoes>((ref) {
   return NotificadorConfiguracoes();
+});
+
+final provedorModoDepuracao = Provider<bool>((ref) {
+  return ref.watch(provedorConfiguracoes).modoDepuracao;
 });
