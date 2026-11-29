@@ -17,3 +17,8 @@ Na mesma hora, o aplicativo exibe na tela a sua pontuação final junto com um r
 
 ---
 *Este projeto foi desenvolvido em Flutter.*
+
+## Relatório
+
+- [Acessar Relatório do Projeto (PDF)](https://github.com/jalesmonteiro/pontuador_de_kingdomino/blob/main/RELATORIO.pdf)
+
